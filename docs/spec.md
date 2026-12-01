@@ -1,135 +1,91 @@
-# Coffee Bot: spec
+# Coffee Bot
 
-A Slack bot that pairs PIBBSS 2026–27 Winter Fellowship fellows and RMs for
-30-minute in-person coffees at the Cape Town office (50 Kloof St).
+Pairs PIBBSS Winter Fellowship fellows and RMs for 30-min coffees at the Cape
+Town office. All times SAST.
 
-## Participants
+## People
 
-- Roster: about 25 fellows and 6 RMs, each marked `fellow` or `rm`. RMs have a
-  list of the fellows they manage.
-- The roster contains real names, so it is not committed. An admin loads it from
-  a gitignored CSV (`name,email,role,rm_email`), and Slack IDs are looked up by
-  email (`users.lookupByEmail`). Admins can add people later with a command.
-- Joining is opt-in. One announcement in a fellowship channel has a **Join
-  coffee** button, and only people on the roster can join.
-- Admins are listed in `ADMIN_SLACK_IDS` (initially just Josh). They get the
-  Friday preview, can edit the roster and RM→fellow mapping, can trigger runs,
-  and can see everyone's availability.
+- About 25 fellows and 6 RMs, loaded from a gitignored CSV
+  (`name,email,role,rm_email`). Slack IDs are looked up by email.
+- People join from a **Join coffee** button in one channel announcement.
+- Admins (`ADMIN_SLACK_IDS`) see the Friday preview and all availability.
 
-## Availability
+## Settings (per person)
 
-- One weekly pattern of 30-min slots, Mon–Fri 09:00–18:00 SAST (18 slots/day,
-  90 total), plus a list of **away dates**.
-- Set on a web page with a drag-to-select grid at `https://coffee.princint.ai`.
-- **Auth:** `/coffee` or the Home tab's "Set availability" button DMs a personal
-  link `…/a/<token>`. The token is signed (itsdangerous) and holds the Slack
-  user ID with a 24h expiry. Possessing the link is the proof of identity, like
-  a magic login link, so there's no Slack OAuth.
-- After a save, the bot refreshes the user's Home tab with a summary
-  ("14 slots, away 24 Dec–2 Jan"). No DM.
-- **Late edits** only affect future rounds. If a change clashes with an existing
-  booking (a removed slot or a new away date), the page lists the clashes and
-  asks "Cancel Thu coffee with Anna?". If confirmed, the cancellation is posted
-  in the pair's group DM and neither person loses their turn.
+- **Availability:** a weekly grid of 30-min slots, Mon–Fri 09:00–18:00, plus
+  away dates.
+  - Set on a web page (`coffee.princint.ai`).
+  - It's reached by a link the bot DMs, signed with a 24h expiry. The link is
+    the login.
+- **Frequency:** 2/week, weekly, every 2 weeks, monthly, or paused.
+  - Weeks are counted in pairing weeks, so skipped weeks don't count.
 
-## Frequency
+Edits apply to future rounds. If an edit clashes with a booked coffee, the page
+offers to cancel that coffee.
 
-Each person picks one: `2 per week`, `every week`, `every 2 weeks`,
-`once a month` (every 4 weeks), or `paused`. They can change it anytime.
+## Weekly run
 
-Whether someone is due each week: `2/week` → 2 coffees, `weekly` → 1,
-`biweekly` → 1 if at least 2 weeks have passed since their last booked coffee,
-`monthly` → 1 if at least 4. Cancelled coffees don't count as their last one.
+- Pairing weeks: Dec 7, Dec 14, then Jan 4 – Feb 8. The break weeks (Dec 21,
+  Dec 28) are skipped.
+- Each run books the following week:
+  - **Fri 10:00:** admins get a preview with Send / Re-roll / Hold.
+  - **Fri 12:00:** it sends automatically unless held.
 
-## Calendar
+Hard rules:
+- nobody gets more coffees than they're due
+- at most 1 coffee per person per day
+- both people are free in the booked slot
+- RMs are never paired with their own fellows
 
-- Pairing weeks (the Monday each starts): Dec 7, Dec 14, then Jan 4 through
-  Feb 8. Dec 21 and Dec 28 are skipped for the holiday break. Skip weeks live in
-  config, and admins can add more.
-- The run happens on the **Friday before** each pairing week:
-  - **Fri 10:00 SAST:** admins get a DM preview of the pairs and slots, with
-    **Send now / Re-roll / Hold** buttons.
-  - **Fri 12:00 SAST:** if nobody acted, the pairs are sent.
-- Slots are booked Mon–Fri of the following week, skipping each person's away
-  dates.
+Preferences, strongest first:
+1. People who missed out recently.
+2. Pairs who haven't met. Repeats happen only as a last resort.
+3. Avoiding RM↔RM pairs.
 
-## Matching rules
+Matching uses CP-SAT over (pair, day). The exact slot within the day is picked
+afterwards. Re-roll uses a new seed and treats the last proposal's pairs as
+repeats.
 
-Hard constraints:
-- Each person gets ≤ the number of coffees they're due that week.
-- ≤ 1 coffee per person per day.
-- Both people must be free in the booked slot (weekly pattern minus away
-  dates), and no one is double-booked.
-- An RM is never paired with a fellow they manage.
+## Messages
 
-Soft (objective, highest first):
-1. Match as many people as possible, weighted by **priority**. Priority goes up
-   for each week someone was due but unmatched.
-2. **Newness:** pairs who've never met score high. Repeats are allowed only as a
-   last resort and score by how long ago they last met.
-3. **RM↔RM penalty:** RMs already know each other.
-
-Solver: an OR-Tools CP-SAT model choosing pairs and slots together, with booleans
-only for pairs that share free slots. About 40 people solves in under a second.
-Re-roll re-solves with a different random seed and small random weight noise.
-
-## Delivery
-
-- **Matches:** a **3-way group DM** (both people + the bot, via
-  `conversations.open` with both user IDs, which Slack reuses for repeat
-  pairs). It contains:
-  - "☕ @A × @B — **Thu 10 Dec, 10:30–11:00**" and a suggestion to meet in
-    the office kitchen or at a nearby café
-  - **Reschedule** button: shows the next 3 slots both are free that week;
-    either person picks one
-  - **Can't do this week** button: cancels without losing either person's
-    turn
-  - **Update availability** button
-- **Reminder** 15 min before, in the same group DM.
-- **Individual DMs** only for: login links, "No match this week, you'll get
-  first pick next week", and the admin preview.
-- **Nudges** only when there's a reason:
-  - someone was unmatched 2 weeks in a row
-  - someone hasn't touched their settings in 3+ weeks
-  - one message to everyone before the Jan 4 round: "Back from the break?
-    Check your availability"
-
-No routine weekly reminder.
+- **Each match:** a group DM with the pair and the bot. It shows the slot,
+  with **Reschedule** (next 3 slots both are free), **Can't do this week**
+  (cancels, nobody loses their turn) and **Update availability** buttons. A
+  reminder goes in the same chat 15 min before.
+- **Individual DMs:** only for login links, "no match this week" and the admin
+  preview.
+- **Nudges, only when needed:**
+  - unmatched 2 weeks in a row
+  - settings untouched for 3+ weeks
+  - once before Jan 4: "back from the break?"
 
 ## Commands
 
-- `/coffee`: opens the Home tab and DMs an availability link.
-- `/coffee pause` / `/coffee resume`
-- `/coffee admin preview|send|reroll|hold|roster|add <email> <role> [rm_email]|skip <YYYY-MM-DD>`
+`/coffee` (link + Home tab), `/coffee pause|resume`,
+`/coffee admin preview|send|reroll|hold|add|skip`.
 
-## Architecture
+## Deploy
 
-- A single Python 3.12 container running:
-  - Slack Bolt in **Socket Mode** (outbound only)
-  - FastAPI (uvicorn) for the grid page and its JSON API
+- One Python container running:
+  - Slack Bolt (Socket Mode)
+  - FastAPI for the grid page
   - APScheduler for the Friday jobs and reminders
-  - SQLite in a Docker volume, with nightly `VACUUM INTO` backups
-- The grid page is vanilla HTML/JS with no build step.
-- Deploy: Docker Compose, binding `127.0.0.1:8001`. CI runs tests, then
-  deploys over SSH (`scripts/deploy.sh`) with a pre-deploy DB backup, the same
-  pattern as breakout-scheduler.
-- **Proxy:** Caddy installed natively on the VPS (apt, systemd), with a
-  hand-edited `/etc/caddy/Caddyfile`:
+  - SQLite in a volume
+- It runs with Docker Compose on `127.0.0.1:8001`. CI tests, then deploys over
+  SSH.
+- Caddy runs natively on the VPS, configured in `/etc/caddy/Caddyfile`:
 
   ```
-  breakout.princint.ai { reverse_proxy 127.0.0.1:8000 }
-  coffee.princint.ai   { reverse_proxy 127.0.0.1:8001 }
+  coffee.princint.ai { reverse_proxy 127.0.0.1:8001 }
   ```
 
-  Migrating breakout to it: remove `caddy` from breakout's `COMPOSE_PROFILES`,
-  stop its Caddy container, and set breakout's `TRUSTED_PROXIES` to the Docker
-  bridge gateway (`172.30.0.1`).
-- DNS: an A record for `coffee.princint.ai` pointing at the VPS.
+- Moving breakout-scheduler onto that Caddy:
+  - drop its `caddy` compose profile
+  - set its `TRUSTED_PROXIES=172.30.0.1`
 
 ## Launch
 
-1. Build and test end to end in a throwaway Slack workspace with fake users. Use
-   `/coffee admin preview` plus a `NOW=` time override to simulate runs.
-2. Install in PIBBSS on Wed Dec 2 (evening).
-3. Announce Thu Dec 3 at 09:00.
-4. First run Fri Dec 4: preview at 10:00, sent at 12:00.
+1. Test in a private Slack workspace.
+2. Install in PIBBSS Wed Dec 2.
+3. Announce Thu Dec 3.
+4. First run Fri Dec 4.
