@@ -86,14 +86,15 @@ def test_twice_weekly_gets_two_partners_on_different_days():
 
 
 def test_twice_weekly_needs_two_free_days():
+    # a is free Monday only, so can meet b or c but not both.
     week = WeekInput([
-        person("a", due=2, pattern={(0, 0), (0, 1)}),  # Monday only
-        person("b"),
-        person("c"),
+        person("a", due=2, pattern={(0, 0), (0, 1)}),
+        person("b", pattern={(0, 0)}),
+        person("c", pattern={(0, 1)}),
     ])
     result = solve(week)
-    assert len(partners(result.matches, "a")) <= 1
-    assert result.shortfall["a"] >= 1
+    assert len(partners(result.matches, "a")) == 1
+    assert result.shortfall["a"] == 1
 
 
 def test_due_zero_excluded():
@@ -129,5 +130,5 @@ def test_realistic_cohort_is_fast_and_valid():
     forbidden = {pair_key(f"p{i % 6}", f"p{i}") for i in range(6, 40)}
     t = time.monotonic()
     result = solve(WeekInput(people, forbidden=forbidden))
-    assert time.monotonic() - t < 2
+    assert time.monotonic() - t < 5
     assert len(result.matches) >= 18

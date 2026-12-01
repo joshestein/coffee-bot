@@ -65,16 +65,23 @@ def pairing_weeks(first: date, last: date, skip: set[date]) -> list[date]:
     return weeks
 
 
-def weeks_between(earlier: date, week: date, weeks: list[date]) -> int:
+def weeks_between(earlier: date | datetime, week: date, weeks: list[date]) -> int:
     """Pairing weeks from the week containing `earlier` up to `week`.
 
     Skipped weeks don't count, so a coffee on Dec 14 is 1 week before Jan 4.
     """
+    if isinstance(earlier, datetime):
+        earlier = earlier.date()
     start = monday_of(earlier)
     return sum(1 for w in weeks if start < w <= week)
 
 
-def week_for_run(friday: date, weeks: list[date]) -> date | None:
-    """The pairing week a Friday run books, or None if no run that Friday."""
-    monday = friday + timedelta(days=3)
-    return monday if monday in weeks else None
+def week_for_run(today: date, weeks: list[date]) -> date | None:
+    """The pairing week a run on `today` should book, or None.
+
+    That's the next pairing week, if it starts within 7 days. So the Friday
+    before a week books it, as do manual or catch-up runs, but the Friday before
+    a skipped week books nothing.
+    """
+    upcoming = next((w for w in weeks if w > today), None)
+    return upcoming if upcoming and (upcoming - today).days <= 7 else None
