@@ -302,12 +302,8 @@ def register(app: App, db: DB, cfg: Config) -> None:
     def reschedule_pick(ack, body, respond, client):
         ack()
         coffee_id, iso = body["actions"][0]["value"].split("|")
-        coffee = db.coffee(int(coffee_id))
-        if coffee["status"] != "booked" or datetime.fromisoformat(iso) not in run.reschedule_options(
-                db, coffee["id"], cfg.now(), limit=100):
+        if not (coffee := run.reschedule(db, int(coffee_id), datetime.fromisoformat(iso), cfg.now())):
             return respond(replace_original=True, text="That slot's no longer available.")
-        db.update_coffee(coffee["id"], start=iso, reminded=0)
-        coffee = db.coffee(coffee["id"])
         client.chat_update(channel=coffee["channel"], ts=coffee["ts"], text="Coffee rescheduled",
                            blocks=match_blocks(coffee))
         client.chat_postMessage(channel=coffee["channel"], text=(
@@ -317,11 +313,8 @@ def register(app: App, db: DB, cfg: Config) -> None:
     @app.action("cancel")
     def cancel(ack, body, client):
         ack()
-        coffee = db.coffee(int(body["actions"][0]["value"]))
-        if coffee["status"] != "booked":
+        if not (coffee := run.cancel(db, int(body["actions"][0]["value"]))):
             return
-        db.update_coffee(coffee["id"], status="cancelled")
-        coffee = db.coffee(coffee["id"])
         client.chat_update(channel=coffee["channel"], ts=coffee["ts"], text="Coffee cancelled",
                            blocks=match_blocks(coffee))
         client.chat_postMessage(channel=coffee["channel"], text=(

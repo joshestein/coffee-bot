@@ -201,20 +201,44 @@ def send(db: DB, cfg: Config, week: date, revision: int | None = None,
         return db.coffees(week, "booked", c)
 
 
-def reschedule_options(db: DB, coffee_id: int, now: datetime, limit: int = 3) -> list[datetime]:
+def cancel(db: DB, coffee_id: int) -> sqlite3.Row | None:
+    """Cancel a booked coffee. Returns it, or None if it wasn't booked.
+
+    Priority-neutral by construction: `priorities` skips rounds with a cancelled coffee.
+    """
+    with db.tx(immediate=True) as c:
+        coffee = db.coffee(coffee_id, c)
+        if not coffee or coffee["status"] != "booked":
+            return None
+        db.update_coffee(coffee_id, c, status="cancelled")
+        return db.coffee(coffee_id, c)
+
+
+def reschedule(db: DB, coffee_id: int, start: datetime, now: datetime) -> sqlite3.Row | None:
+    """Move a booked coffee to `start` if that's still free. Returns it, or None."""
+    with db.tx(immediate=True) as c:
+        coffee = db.coffee(coffee_id, c)
+        if not coffee or coffee["status"] != "booked" or start not in reschedule_options(db, coffee_id, now, None, c):
+            return None
+        db.update_coffee(coffee_id, c, start=start.isoformat(), reminded=0)
+        return db.coffee(coffee_id, c)
+
+
+def reschedule_options(db: DB, coffee_id: int, now: datetime, limit: int | None = 3,
+                       c: sqlite3.Connection | None = None) -> list[datetime]:
     """Next slots this week both people are free, on days neither has another coffee."""
-    coffee = db.coffee(coffee_id)
+    coffee = db.coffee(coffee_id, c)
     week = date.fromisoformat(coffee["week"])
     current = datetime.fromisoformat(coffee["start"])
     free = None
     busy_days = set()
     for pid in (coffee["a"], coffee["b"]):
-        pattern, away = db.availability(pid)
+        pattern, away = db.availability(pid, c)
         slots = week_slots(week, pattern, away)
         free = slots if free is None else free & slots
-    for c in db.coffees(week, "booked"):
-        if c["id"] != coffee_id and {c["a"], c["b"]} & {coffee["a"], coffee["b"]}:
-            busy_days.add(datetime.fromisoformat(c["start"]).date())
+    for other in db.coffees(week, "booked", c):
+        if other["id"] != coffee_id and {other["a"], other["b"]} & {coffee["a"], coffee["b"]}:
+            busy_days.add(datetime.fromisoformat(other["start"]).date())
     options = sorted(s for s in free if s > now and s != current and s.date() not in busy_days)
     return options[:limit]
 

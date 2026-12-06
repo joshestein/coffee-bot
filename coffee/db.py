@@ -129,8 +129,9 @@ class DB:
 
     # Availability -----------------------------------------------------------
 
-    def availability(self, slack_id: str) -> tuple[set[tuple[int, int]], set[date]]:
-        with self.tx() as c:
+    def availability(self, slack_id: str, c: sqlite3.Connection | None = None
+                     ) -> tuple[set[tuple[int, int]], set[date]]:
+        with self._use(c) as c:
             pattern = {(r[0], r[1]) for r in c.execute(
                 "SELECT weekday, slot FROM availability WHERE slack_id = ?", (slack_id,))}
             away = {date.fromisoformat(r[0]) for r in c.execute(
@@ -175,8 +176,8 @@ class DB:
             c.execute("UPDATE round_people SET notified = 1 WHERE week = ? AND slack_id = ?",
                       (week.isoformat(), slack_id))
 
-    def coffee(self, coffee_id: int) -> sqlite3.Row | None:
-        with self.tx() as c:
+    def coffee(self, coffee_id: int, c: sqlite3.Connection | None = None) -> sqlite3.Row | None:
+        with self._use(c) as c:
             return c.execute("SELECT * FROM coffees WHERE id = ?", (coffee_id,)).fetchone()
 
     def coffees(self, week: date | None = None, status: str | None = None,
@@ -189,9 +190,9 @@ class DB:
         with self._use(c) as c:
             return c.execute(sql + " ORDER BY start, id", args).fetchall()
 
-    def update_coffee(self, coffee_id: int, **fields) -> None:
+    def update_coffee(self, coffee_id: int, c: sqlite3.Connection | None = None, **fields) -> None:
         allowed = {"status", "start", "channel", "ts", "reminded"}
         assert fields and set(fields) <= allowed, fields
         cols = ", ".join(f"{k} = ?" for k in fields)
-        with self.tx() as c:
+        with self._use(c) as c:
             c.execute(f"UPDATE coffees SET {cols} WHERE id = ?", (*fields.values(), coffee_id))

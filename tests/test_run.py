@@ -199,8 +199,9 @@ def test_cancel_is_neutral_for_priority(db):
     run.propose(db, config(fri2), W3)
     run.send(db, config(fri2), W3)
     (theirs,) = [c for c in booked if missed in (c["a"], c["b"])]
-    db.update_coffee(theirs["id"], status="cancelled")
+    assert run.cancel(db, theirs["id"])["status"] == "cancelled"
     assert run.priorities(db, W3)[missed] == 1  # their turn isn't lost
+    assert run.cancel(db, theirs["id"]) is None
 
 
 def test_partial_shortfall(db):
@@ -211,6 +212,17 @@ def test_partial_shortfall(db):
     run.send(db, config(), W1)
     assert run.priorities(db, W2) == {"a": 1}
     assert db.unnotified(W1) == []  # a got a coffee, so no "no match" DM
+
+
+def test_reschedule_rechecks(db):
+    add(db, "a", pattern={(0, 0), (1, 0)})
+    add(db, "b", pattern={(0, 0), (1, 0)})
+    run.propose(db, config(), W1)
+    (c,) = run.send(db, config(), W1)
+    (option,) = run.reschedule_options(db, c["id"], FRI)
+    assert not run.reschedule(db, c["id"], option + timedelta(hours=1), FRI)
+    assert run.reschedule(db, c["id"], option, FRI)
+    assert db.coffee(c["id"])["start"] == option.isoformat()
 
 
 def test_preview_reuses_saved_proposal(db, monkeypatch):
