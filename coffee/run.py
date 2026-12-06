@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 from coffee.config import Config
 from coffee.db import DB
-from coffee.matching import Person, WeekInput, match_week, pair_key
+from coffee.matching import Person, WeekInput, WeekResult, match_week, pair_key
 from coffee.schedule import SLOT_MINUTES, coffees_due, pairing_weeks, week_slots, weeks_between
 
 
@@ -125,8 +125,14 @@ def _proposal(db: DB, c: sqlite3.Connection, week: date, rnd: sqlite3.Row) -> Pr
                     rnd["shortfall"].split(",") if rnd["shortfall"] else [])
 
 
-def propose(db: DB, cfg: Config, week: date, reroll: bool = False, revision: int | None = None) -> Proposal:
-    """Show the saved proposal, creating it on first preview. Only a reroll replaces it."""
+class _MatchRequest(NamedTuple):
+    inputs: WeekInput
+    seed: int
+    previous_revision: int | None
+
+
+def _prepare_proposal(db: DB, cfg: Config, week: date, reroll: bool,
+                      revision: int | None) -> Proposal | _MatchRequest:
     with db.tx() as c:
         c.execute("BEGIN")  # Read the revision and its coffees from the same snapshot.
         calendar = _pairing_weeks(db, cfg, week, c)
@@ -144,8 +150,11 @@ def propose(db: DB, cfg: Config, week: date, reroll: bool = False, revision: int
             old = previous.coffees
 
     week_input = build_week(db, week, calendar, cfg.now(), frozenset(pair_key(c["a"], c["b"]) for c in old))
-    result = match_week(week_input, seed=seed)
+    return _MatchRequest(week_input, seed, _revision(existing))
 
+
+def _save_proposal(db: DB, cfg: Config, week: date, request: _MatchRequest,
+                   result: WeekResult, reroll: bool) -> Proposal:
     w = week.isoformat()
     with db.tx(immediate=True) as c:
         _pairing_weeks(db, cfg, week, c)
@@ -154,7 +163,7 @@ def propose(db: DB, cfg: Config, week: date, reroll: bool = False, revision: int
             raise RoundError(f"The round for {week} was sent while matching.")
         if current and not reroll:
             return _proposal(db, c, week, current)
-        if _revision(current) != _revision(existing):
+        if _revision(current) != request.previous_revision:
             raise RoundError(f"The round for {week} changed while matching. Try again.")
         c.execute("DELETE FROM coffees WHERE week = ? AND status = 'proposed'", (w,))
         c.executemany(
@@ -166,9 +175,18 @@ def propose(db: DB, cfg: Config, week: date, reroll: bool = False, revision: int
                ON CONFLICT (week) DO UPDATE SET seed = excluded.seed, shortfall = excluded.shortfall,
                  revision = rounds.revision + 1
                RETURNING *""",
-            (w, seed, ",".join(sorted(result.shortfall))),
+            (w, request.seed, ",".join(sorted(result.shortfall))),
         ).fetchone()
         return _proposal(db, c, week, rnd)
+
+
+def propose(db: DB, cfg: Config, week: date, reroll: bool = False, revision: int | None = None) -> Proposal:
+    """Show the saved proposal, creating it on first preview. Only a reroll replaces it."""
+    prepared = _prepare_proposal(db, cfg, week, reroll, revision)
+    if isinstance(prepared, Proposal):
+        return prepared
+    result = match_week(prepared.inputs, seed=prepared.seed)
+    return _save_proposal(db, cfg, week, prepared, result, reroll)
 
 
 def hold(db: DB, cfg: Config, week: date, revision: int | None = None) -> None:
