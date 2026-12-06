@@ -37,7 +37,7 @@ def test_page_shows_saved_availability(db, web):
     assert resp.status_code == 200
     assert resp.headers["referrer-policy"] == "no-referrer"
     data = page_data(resp)
-    assert data["frequencyLabel"] == "2 coffees per pairing week"
+    assert data["frequencyLabel"] == "2 coffees per week"
     assert data["pattern"] == [[0, 0], [4, 17]]
 
 
