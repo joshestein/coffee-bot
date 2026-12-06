@@ -247,7 +247,7 @@ def coffees_to_remind(db: DB, now: datetime, minutes: int = 15) -> list:
     soon = now + timedelta(minutes=minutes)
     return [
         c for c in db.coffees(status="booked")
-        if not c["reminded"] and now < datetime.fromisoformat(c["start"]) <= soon
+        if c["channel"] and not c["reminded"] and now < datetime.fromisoformat(c["start"]) <= soon
     ]
 
 

@@ -126,6 +126,8 @@ def test_reminders(db):
     run.propose(db, config(), W1)
     (c,) = run.send(db, config(), W1)
     start = datetime.fromisoformat(c["start"])
+    assert run.coffees_to_remind(db, start - timedelta(minutes=10)) == []  # not delivered yet
+    db.update_coffee(c["id"], channel="G1", ts="1")
     assert run.coffees_to_remind(db, start - timedelta(minutes=30)) == []
     assert [r["id"] for r in run.coffees_to_remind(db, start - timedelta(minutes=10))] == [c["id"]]
     db.update_coffee(c["id"], reminded=1)
