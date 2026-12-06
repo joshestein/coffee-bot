@@ -149,9 +149,10 @@ def _retry_delivery(error: SlackApiError | OSError | IncompleteRead) -> bool:
 
 
 def notify(client: WebClient, db: DB, cfg: Config, week: date) -> None:
-    """Post a sent round's outstanding messages. Safe to retry: `tick` calls it every minute.
+    """Post a sent round's outstanding messages on each scheduled tick.
 
-    Only `tick` calls it, and the scheduler never overlaps runs of a job, so nothing posts twice.
+    Only one tick posts match messages at a time. A post can be repeated if Slack
+    accepts it before the bot records delivery and the confirmation is lost.
     A coffee that can't be announced before it starts is cancelled (priority-neutral).
     """
     for c in db.coffees(week, "booked"):
@@ -196,7 +197,8 @@ def remind(client: WebClient, db: DB, now: datetime) -> None:
 def deliver(db: DB, cfg: Config, week: date, revision: int | None = None) -> str:
     """Book the week's proposal. `tick` posts the messages. Returns a summary for admins."""
     booked = run.send(db, cfg, week, revision)
-    return f"Sent {len(booked)} coffees for the {fmt_week(week)}. Messages go out within a minute."
+    noun = "coffee" if len(booked) == 1 else "coffees"
+    return f"Booked {len(booked)} {noun} for the {fmt_week(week)}. Messages are queued."
 
 
 def tick(client: WebClient, db: DB, cfg: Config) -> None:

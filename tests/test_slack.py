@@ -42,7 +42,7 @@ def test_deliver_posts_group_dms_and_no_match(db):
     for s in "abc":
         add(db, s)
     run.propose(db, config(), W1)
-    assert deliver(db, config(), W1) == "Sent 1 coffees for the week of Mon 7 Dec. Messages go out within a minute."
+    assert deliver(db, config(), W1) == "Booked 1 coffee for the week of Mon 7 Dec. Messages are queued."
     client = FakeClient()
     notify(client, db, config(), W1)
     opened = [kw["users"] for name, kw in client.calls if name == "conversations_open"]
