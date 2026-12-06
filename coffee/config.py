@@ -30,6 +30,8 @@ class Config:
     def from_env(cls) -> Config:
         env = os.environ
         now = env.get("NOW")
+        if len(env.get("SECRET_KEY", "")) < 32:
+            raise ValueError("SECRET_KEY must be at least 32 characters. Generate one: openssl rand -hex 32")
         return cls(
             slack_bot_token=env["SLACK_BOT_TOKEN"],
             slack_app_token=env["SLACK_APP_TOKEN"],
