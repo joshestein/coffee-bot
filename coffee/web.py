@@ -17,7 +17,7 @@ from coffee import run
 from coffee.config import Config
 from coffee.db import DB
 from coffee.schedule import SLOTS_PER_DAY, WEEKDAYS
-from coffee.slack_app import announce_cancel, fmt_slot, publish_home
+from coffee.slack_app import FREQUENCY_LABELS, announce_cancel, fmt_slot, publish_home
 from coffee.tokens import read_token
 
 log = logging.getLogger(__name__)
@@ -75,11 +75,13 @@ def create_app(db: DB, cfg: Config, client: WebClient) -> FastAPI:
 
     @app.get("/a/{token}", response_class=HTMLResponse)
     def show(token: str):
-        if not (user := user_for(token)):
+        user = read_token(cfg.secret_key, token)
+        if not user or not (person := db.person(user)):
             return page({"error": "expired"}, 401)
         pattern, away = db.availability(user)
         today = cfg.now().date()
         return page({
+            "frequencyLabel": FREQUENCY_LABELS[person["frequency"]],
             "pattern": sorted(pattern),
             "away": sorted(d.isoformat() for d in away if d >= today),
             "today": today.isoformat(),
