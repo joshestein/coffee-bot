@@ -9,6 +9,7 @@ import sys
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
+from coffee.config import DEFAULT_DB_PATH
 from coffee.db import DB
 
 
@@ -37,7 +38,7 @@ def add_person(client: WebClient, db: DB, email: str, role: str, rm_email: str |
 
 def main(path: str) -> None:
     client = WebClient(token=os.environ["SLACK_BOT_TOKEN"])
-    db = DB(os.environ.get("DB_PATH", "/data/coffee.db"))
+    db = DB(os.environ.get("DB_PATH", DEFAULT_DB_PATH))
     with open(path, newline="") as f:
         rows = list(csv.DictReader(f))
     # RMs first, so fellows' RMs resolve.
