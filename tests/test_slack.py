@@ -16,7 +16,7 @@ from tests.test_run import ALL, FRI, W1, W2, add, config, db  # noqa: F401 (db f
 
 
 class FakeClient:
-    def __init__(self, fail_posts: int = 0, error: str = "ratelimited"):
+    def __init__(self, fail_posts: int = 0, error: str | Exception = "ratelimited"):
         self.calls = []
         self.fail_posts = fail_posts  # fail this many chat_postMessage calls first
         self.error = error
@@ -24,6 +24,8 @@ class FakeClient:
     def _record(self, name, **kw):
         if name == "chat_postMessage" and self.fail_posts:
             self.fail_posts -= 1
+            if isinstance(self.error, Exception):
+                raise self.error
             raise SlackApiError("boom", {"ok": False, "error": self.error})
         self.calls.append((name, kw))
         return {"channel": {"id": "G" + kw.get("users", "").replace(",", "")}, "ts": str(len(self.calls))}
@@ -157,7 +159,7 @@ def test_scheduled_delivery_retries_on_the_next_tick(db):
     assert db.coffees(W1, "booked")[0].ts
 
 
-@pytest.mark.parametrize("error, retried", [("channel_not_found", False), ("ratelimited", True)])
+@pytest.mark.parametrize("error, retried", [("channel_not_found", False), ("ratelimited", True), (TimeoutError(), True)])
 def test_failed_reminder_does_not_block_the_others(db, error, retried):
     for sid in "abcd":
         add(db, sid)
@@ -189,3 +191,33 @@ def test_reminders_still_go_out_when_matching_fails(db, monkeypatch):
     tick(FakeClient(), db, config(fri2))
     assert db.round(W2) is None
     assert db.coffee(c.id).reminded
+
+
+@pytest.mark.parametrize("fail_match", [True, False], ids=["match-dm", "no-match-dm"])
+def test_delivery_timeout_leaves_message_pending_and_reminders_run(db, monkeypatch, fail_match):
+    for sid in "abcde":
+        add(db, sid)
+    run.propose(db, config(), W1)
+    match, reminder = run.send(db, config(), W1)
+    now = FRI + timedelta(days=4)
+    db.update_coffee(match.id, start=(now + timedelta(days=1)).isoformat())
+    db.update_coffee(reminder.id, start=(now + timedelta(minutes=10)).isoformat(), channel="G1", ts="1")
+
+    client = FakeClient()
+    if fail_match:
+        def timeout(**kwargs):
+            raise TimeoutError()
+        monkeypatch.setattr(client, "conversations_open", timeout)
+    else:
+        db.update_coffee(match.id, channel="G2", ts="2")
+        client = FakeClient(fail_posts=1, error=TimeoutError())
+
+    tick(client, db, config(now))
+    assert db.coffee(reminder.id).reminded
+    assert bool(db.coffee(match.id).ts) == (not fail_match)
+    assert len(db.unnotified(W1)) == (0 if fail_match else 1)
+
+    retry = FakeClient()
+    tick(retry, db, config(now + timedelta(minutes=1)))
+    assert len(posts(retry)) == 1
+    assert db.coffee(match.id).ts and db.unnotified(W1) == []

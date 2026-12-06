@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import date, datetime
+from http.client import IncompleteRead
 
 from slack_bolt import App
 from slack_sdk import WebClient
@@ -141,6 +142,12 @@ def post_preview(client: WebClient, db: DB, cfg: Config, week: date, reroll: boo
 RETRYABLE = {"ratelimited", "internal_error", "fatal_error", "service_unavailable", "request_timeout"}
 
 
+def _retry_delivery(error: SlackApiError | OSError | IncompleteRead) -> bool:
+    if isinstance(error, SlackApiError):
+        return error.response.get("error") in RETRYABLE
+    return True  # The connection failed or the response was truncated.
+
+
 def notify(client: WebClient, db: DB, cfg: Config, week: date) -> None:
     """Post a sent round's outstanding messages. Safe to retry: `tick` calls it every minute.
 
@@ -156,9 +163,9 @@ def notify(client: WebClient, db: DB, cfg: Config, week: date) -> None:
         try:
             channel = client.conversations_open(users=f"{c.a},{c.b}")["channel"]["id"]
             msg = client.chat_postMessage(channel=channel, text="You've got a coffee ☕", blocks=match_blocks(c))
-        except SlackApiError as e:
-            log.warning("match message for coffee %s failed: %s", c.id, e.response.get("error"))
-            if e.response.get("error") not in RETRYABLE:
+        except (SlackApiError, OSError, IncompleteRead) as e:
+            log.warning("match message for coffee %s failed: %s", c.id, e)
+            if not _retry_delivery(e):
                 run.cancel(db, c.id)
             continue
         db.update_coffee(c.id, channel=channel, ts=msg["ts"])
@@ -167,9 +174,9 @@ def notify(client: WebClient, db: DB, cfg: Config, week: date) -> None:
             client.chat_postMessage(channel=pid, text=(
                 f"No coffee match for the {fmt_week(week)}, sorry! You'll get first pick next week. "
                 "More free slots make a match likelier."))
-        except SlackApiError as e:
-            log.warning("no-match DM to %s failed: %s", pid, e.response.get("error"))
-            if e.response.get("error") in RETRYABLE:
+        except (SlackApiError, OSError, IncompleteRead) as e:
+            log.warning("no-match DM to %s failed: %s", pid, e)
+            if _retry_delivery(e):
                 continue
         db.mark_notified(week, pid)
 
@@ -179,9 +186,9 @@ def remind(client: WebClient, db: DB, now: datetime) -> None:
     for c in run.coffees_to_remind(db, now):
         try:
             client.chat_postMessage(channel=c.channel, text=f"⏰ Coffee in 15 min ({c.start:%H:%M})!")
-        except SlackApiError as e:
-            log.warning("reminder for coffee %s failed: %s", c.id, e.response.get("error"))
-            if e.response.get("error") in RETRYABLE:
+        except (SlackApiError, OSError, IncompleteRead) as e:
+            log.warning("reminder for coffee %s failed: %s", c.id, e)
+            if _retry_delivery(e):
                 continue
         db.update_coffee(c.id, reminded=1)
 
