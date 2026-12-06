@@ -6,7 +6,6 @@ import pytest
 from coffee import run
 from coffee.config import Config
 from coffee.run import RoundError
-from coffee.db import DB
 from coffee.schedule import SLOTS_PER_DAY, TZ, WEEKDAYS, pairing_weeks
 
 WEEKS = pairing_weeks(date(2026, 12, 7), date(2027, 2, 8), {date(2026, 12, 21), date(2026, 12, 28)})
@@ -16,13 +15,18 @@ ALL = set(product(WEEKDAYS, range(SLOTS_PER_DAY)))
 
 
 def config(now=FRI):
-    return Config("xoxb", "xapp", "secret", "https://coffee.test", ":memory:", frozenset({"admin"}),
-                  W1, WEEKS[-1], frozenset({date(2026, 12, 21), date(2026, 12, 28)}), fixed_now=now)
-
-
-@pytest.fixture
-def db(tmp_path):
-    return DB(str(tmp_path / "t.db"))
+    return Config(
+        "xoxb",
+        "xapp",
+        "secret",
+        "https://coffee.test",
+        ":memory:",
+        frozenset({"admin"}),
+        W1,
+        WEEKS[-1],
+        frozenset({date(2026, 12, 21), date(2026, 12, 28)}),
+        fixed_now=now,
+    )
 
 
 def add(db, sid, role="fellow", rm=None, pattern=ALL, freq="weekly", joined=True):
@@ -154,9 +158,11 @@ def test_stale_revision_rejected(db):
         add(db, s)
     first = run.propose(db, config(), W1)
     latest = run.propose(db, config(), W1, reroll=True)
-    for stale in (lambda: run.send(db, config(), W1, first.revision),
-                  lambda: run.hold(db, config(), W1, first.revision),
-                  lambda: run.propose(db, config(), W1, reroll=True, revision=first.revision)):
+    for stale in (
+        lambda: run.send(db, config(), W1, first.revision),
+        lambda: run.hold(db, config(), W1, first.revision),
+        lambda: run.propose(db, config(), W1, reroll=True, revision=first.revision),
+    ):
         with pytest.raises(RoundError, match="out of date"):
             stale()
     assert pairs(run.send(db, config(), W1, latest.revision)) == pairs(latest.coffees)
@@ -282,9 +288,11 @@ def test_skipped_week_rejects_saved_preview_controls(db):
     cfg = config()
     proposal = run.propose(db, cfg, W1)
     run.skip(db, W1)
-    for action in (lambda: run.send(db, cfg, W1, proposal.revision),
-                   lambda: run.hold(db, cfg, W1, proposal.revision),
-                   lambda: run.propose(db, cfg, W1, reroll=True, revision=proposal.revision)):
+    for action in (
+        lambda: run.send(db, cfg, W1, proposal.revision),
+        lambda: run.hold(db, cfg, W1, proposal.revision),
+        lambda: run.propose(db, cfg, W1, reroll=True, revision=proposal.revision),
+    ):
         with pytest.raises(RoundError, match="isn't a pairing week"):
             action()
     assert db.round(W1)["status"] == "proposed"

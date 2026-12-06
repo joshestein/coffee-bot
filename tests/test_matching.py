@@ -50,10 +50,12 @@ def test_no_overlap_no_match():
 
 
 def test_away_dates_respected():
-    week = WeekInput([
-        person("a", pattern={(0, 0), (1, 0)}, away={MON}),
-        person("b", pattern={(0, 0), (1, 0)}),
-    ])
+    week = WeekInput(
+        [
+            person("a", pattern={(0, 0), (1, 0)}, away={MON}),
+            person("b", pattern={(0, 0), (1, 0)}),
+        ]
+    )
     (m,) = solve(week).matches
     assert m.start == slot_start(MON + timedelta(days=1), 0)
 
@@ -84,7 +86,7 @@ def test_rm_rm_avoided_when_alternative_exists():
 def only_pairs(people, allowed):
     """Forbidden set that leaves only the `allowed` (a, b) pairs able to meet."""
     ids = [p.id for p in people]
-    every = {pair_key(a, b) for i, a in enumerate(ids) for b in ids[i + 1:]}
+    every = {pair_key(a, b) for i, a in enumerate(ids) for b in ids[i + 1 :]}
     return every - {pair_key(*p) for p in allowed}
 
 
@@ -106,8 +108,7 @@ def test_coverage_beats_novelty():
 def test_priority_beats_novelty():
     # b missed out last week and met a 2 weeks ago; c never met a.
     people = [person("a"), person("b", priority=1), person("c")]
-    week = WeekInput(people, forbidden=only_pairs(people, ["ab", "ac"]),
-                     met_weeks_ago={pair_key("a", "b"): 2})
+    week = WeekInput(people, forbidden=only_pairs(people, ["ab", "ac"]), met_weeks_ago={pair_key("a", "b"): 2})
     assert pairs(solve(week).matches) == {pair_key("a", "b")}
 
 
@@ -124,8 +125,11 @@ def test_novelty_beats_rm_rm():
 def test_recency_beats_rm_rm():
     # Both schedules have one repeat: f1f2 met 5 weeks ago (with r1r2), r1f1 met last week.
     people = [person("r1", "rm"), person("r2", "rm"), person("f1"), person("f2")]
-    week = WeekInput(people, forbidden=only_pairs(people, [("r1", "r2"), ("f1", "f2"), ("r1", "f1"), ("r2", "f2")]),
-                     met_weeks_ago={pair_key("f1", "f2"): 5, pair_key("r1", "f1"): 1})
+    week = WeekInput(
+        people,
+        forbidden=only_pairs(people, [("r1", "r2"), ("f1", "f2"), ("r1", "f1"), ("r2", "f2")]),
+        met_weeks_ago={pair_key("f1", "f2"): 5, pair_key("r1", "f1"): 1},
+    )
     assert pairs(solve(week).matches) == {pair_key("r1", "r2"), pair_key("f1", "f2")}
 
 
@@ -143,11 +147,13 @@ def test_twice_weekly_gets_two_partners_on_different_days():
 
 def test_twice_weekly_needs_two_free_days():
     # a is free Monday only, so can meet b or c but not both.
-    week = WeekInput([
-        person("a", due=2, pattern={(0, 0), (0, 1)}),
-        person("b", pattern={(0, 0)}),
-        person("c", pattern={(0, 1)}),
-    ])
+    week = WeekInput(
+        [
+            person("a", due=2, pattern={(0, 0), (0, 1)}),
+            person("b", pattern={(0, 0)}),
+            person("c", pattern={(0, 1)}),
+        ]
+    )
     result = solve(week)
     assert len(partners(result.matches, "a")) == 1
     assert result.shortfall["a"] == 1

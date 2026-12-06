@@ -12,7 +12,7 @@ from coffee.run import Proposal
 from coffee.schedule import TZ
 from coffee.slack_app import deliver, home_view, match_blocks, notify, preview_blocks, tick
 from coffee.tokens import read_token
-from tests.test_run import ALL, FRI, W1, W2, add, config, db  # noqa: F401 (db fixture)
+from tests.test_run import FRI, W1, W2, add, config
 
 
 class FakeClient:
@@ -175,7 +175,9 @@ def test_unannounced_coffee_expires_at_its_start(db):
     assert posts(client) == []
 
 
-@pytest.mark.parametrize("error, retried", [("channel_not_found", False), ("ratelimited", True), (TimeoutError(), True)])
+@pytest.mark.parametrize(
+    "error, retried", [("channel_not_found", False), ("ratelimited", True), (TimeoutError(), True)]
+)
 def test_failed_reminder_does_not_block_the_others(db, error, retried):
     for sid in "abcd":
         add(db, sid)
@@ -221,8 +223,10 @@ def test_delivery_timeout_leaves_message_pending_and_reminders_run(db, monkeypat
 
     client = FakeClient()
     if fail_match:
+
         def timeout(**kwargs):
             raise TimeoutError()
+
         monkeypatch.setattr(client, "conversations_open", timeout)
     else:
         db.update_coffee(match.id, channel="G2", ts="2")

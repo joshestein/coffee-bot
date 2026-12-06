@@ -111,20 +111,27 @@ def _check_revision(rnd: sqlite3.Row, revision: int | None) -> None:
         raise RoundError("That preview is out of date. Use the latest one.")
 
 
-def _unsent_round(db: DB, c: sqlite3.Connection, week: date, statuses: tuple[str, ...],
-                  revision: int | None) -> sqlite3.Row:
+def _unsent_round(
+    db: DB, c: sqlite3.Connection, week: date, statuses: tuple[str, ...], revision: int | None
+) -> sqlite3.Row:
     """The round for `week`, if its status is one of `statuses` and it's at `revision` (if given)."""
     rnd = db.round(week, c)
     if not rnd or rnd["status"] not in statuses:
-        raise RoundError(f"No {' or '.join(statuses)} round for {week}"
-                         + (f" (it's {rnd['status']})." if rnd else ". Preview it first."))
+        raise RoundError(
+            f"No {' or '.join(statuses)} round for {week}"
+            + (f" (it's {rnd['status']})." if rnd else ". Preview it first.")
+        )
     _check_revision(rnd, revision)
     return rnd
 
 
 def _proposal(db: DB, c: sqlite3.Connection, week: date, rnd: sqlite3.Row) -> Proposal:
-    return Proposal(rnd["revision"], rnd["status"] == "held", db.coffees(week, "proposed", c),
-                    rnd["shortfall"].split(",") if rnd["shortfall"] else [])
+    return Proposal(
+        rnd["revision"],
+        rnd["status"] == "held",
+        db.coffees(week, "proposed", c),
+        rnd["shortfall"].split(",") if rnd["shortfall"] else [],
+    )
 
 
 class _MatchRequest(NamedTuple):
@@ -133,8 +140,7 @@ class _MatchRequest(NamedTuple):
     previous_revision: int | None
 
 
-def _prepare_proposal(db: DB, cfg: Config, week: date, reroll: bool,
-                      revision: int | None) -> Proposal | _MatchRequest:
+def _prepare_proposal(db: DB, cfg: Config, week: date, reroll: bool, revision: int | None) -> Proposal | _MatchRequest:
     with db.tx() as c:
         c.execute("BEGIN")  # Read the revision and its coffees from the same snapshot.
         calendar = _require_pairing_week(db, cfg, week, c)
@@ -155,8 +161,9 @@ def _prepare_proposal(db: DB, cfg: Config, week: date, reroll: bool,
     return _MatchRequest(week_input, seed, _revision(existing))
 
 
-def _save_proposal(db: DB, cfg: Config, week: date, request: _MatchRequest,
-                   result: WeekResult, reroll: bool) -> Proposal:
+def _save_proposal(
+    db: DB, cfg: Config, week: date, request: _MatchRequest, result: WeekResult, reroll: bool
+) -> Proposal:
     w = week.isoformat()
     with db.tx(immediate=True) as c:
         _require_pairing_week(db, cfg, week, c)
@@ -198,8 +205,7 @@ def hold(db: DB, cfg: Config, week: date, revision: int | None = None) -> None:
         c.execute("UPDATE rounds SET status = 'held' WHERE week = ?", (week.isoformat(),))
 
 
-def send(db: DB, cfg: Config, week: date, revision: int | None = None,
-         include_held: bool = True) -> list[Coffee]:
+def send(db: DB, cfg: Config, week: date, revision: int | None = None, include_held: bool = True) -> list[Coffee]:
     """Book the proposal and record who missed out, once. Returns the booked coffees.
 
     A proposed coffee at a slot one of its pair is no longer free for (they changed their
@@ -213,16 +219,20 @@ def send(db: DB, cfg: Config, week: date, revision: int | None = None,
         proposed = db.coffees(week, "proposed", c)
         now = cfg.now()
         if any(p.start <= now for p in proposed):
-            raise RoundError(f"Some proposed slots for {week} have passed. "
-                             "Run `/coffee admin reroll` for a fresh proposal.")
+            raise RoundError(
+                f"Some proposed slots for {week} have passed. Run `/coffee admin reroll` for a fresh proposal."
+            )
         missed = [s for s in rnd["shortfall"].split(",") if s]
-        stale = [p for p in proposed
-                 if any(p.start not in week_slots(week, *db.availability(pid, c)) for pid in (p.a, p.b))]
+        stale = [
+            p for p in proposed if any(p.start not in week_slots(week, *db.availability(pid, c)) for pid in (p.a, p.b))
+        ]
         c.executemany("DELETE FROM coffees WHERE id = ?", [(p.id,) for p in stale])
         proposed = [p for p in proposed if p not in stale]
         missed += [pid for p in stale for pid in (p.a, p.b)]
-        c.executemany("INSERT OR REPLACE INTO round_people (week, slack_id, outcome) VALUES (?, ?, ?)",
-                      [(w, pid, o) for pid, o in outcomes(proposed, missed).items()])
+        c.executemany(
+            "INSERT OR REPLACE INTO round_people (week, slack_id, outcome) VALUES (?, ?, ?)",
+            [(w, pid, o) for pid, o in outcomes(proposed, missed).items()],
+        )
         c.execute("UPDATE coffees SET status = 'booked' WHERE week = ? AND status = 'proposed'", (w,))
         c.execute("UPDATE rounds SET status = 'sent' WHERE week = ?", (w,))
         return db.coffees(week, "booked", c)
@@ -251,8 +261,9 @@ def reschedule(db: DB, coffee_id: int, start: datetime, now: datetime) -> Coffee
         return db.coffee(coffee_id, c)
 
 
-def reschedule_options(db: DB, coffee_id: int, now: datetime, limit: int | None = 3,
-                       c: sqlite3.Connection | None = None) -> list[datetime]:
+def reschedule_options(
+    db: DB, coffee_id: int, now: datetime, limit: int | None = 3, c: sqlite3.Connection | None = None
+) -> list[datetime]:
     """Next slots this week both people are free, on days neither has another coffee."""
     coffee = db.coffee(coffee_id, c)
     week = coffee.week
@@ -270,8 +281,9 @@ def reschedule_options(db: DB, coffee_id: int, now: datetime, limit: int | None 
     return options[:limit]
 
 
-def set_availability(db: DB, user: str, pattern: set[tuple[int, int]], away: set[date],
-                     confirmed: Collection[int], now: datetime) -> list[Coffee]:
+def set_availability(
+    db: DB, user: str, pattern: set[tuple[int, int]], away: set[date], confirmed: Collection[int], now: datetime
+) -> list[Coffee]:
     """Save new availability and cancel the booked coffees it clashes with, in one transaction.
 
     Returns the clashing coffees. Saves and cancels nothing unless all are in `confirmed`.
@@ -288,12 +300,8 @@ def set_availability(db: DB, user: str, pattern: set[tuple[int, int]], away: set
 
 def coffees_to_remind(db: DB, now: datetime, minutes: int = 15) -> list[Coffee]:
     soon = now + timedelta(minutes=minutes)
-    return [
-        c for c in db.coffees(status="booked")
-        if c.channel and not c.reminded and now < c.start <= soon
-    ]
+    return [c for c in db.coffees(status="booked") if c.channel and not c.reminded and now < c.start <= soon]
 
 
 def coffee_end(start: datetime) -> datetime:
     return start + timedelta(minutes=SLOT_MINUTES)
-

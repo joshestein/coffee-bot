@@ -88,9 +88,17 @@ class Coffee:
 
 
 def _coffee(row: sqlite3.Row) -> Coffee:
-    return Coffee(id=row["id"], week=date.fromisoformat(row["week"]), a=row["a"], b=row["b"],
-                  start=datetime.fromisoformat(row["start"]), status=row["status"],
-                  channel=row["channel"], ts=row["ts"], reminded=bool(row["reminded"]))
+    return Coffee(
+        id=row["id"],
+        week=date.fromisoformat(row["week"]),
+        a=row["a"],
+        b=row["b"],
+        start=datetime.fromisoformat(row["start"]),
+        status=row["status"],
+        channel=row["channel"],
+        ts=row["ts"],
+        reminded=bool(row["reminded"]),
+    )
 
 
 class DB:
@@ -156,17 +164,25 @@ class DB:
 
     # Availability -----------------------------------------------------------
 
-    def availability(self, slack_id: str, c: sqlite3.Connection | None = None
-                     ) -> tuple[set[tuple[int, int]], set[date]]:
+    def availability(
+        self, slack_id: str, c: sqlite3.Connection | None = None
+    ) -> tuple[set[tuple[int, int]], set[date]]:
         with self._use(c) as c:
-            pattern = {(r[0], r[1]) for r in c.execute(
-                "SELECT weekday, slot FROM availability WHERE slack_id = ?", (slack_id,))}
-            away = {date.fromisoformat(r[0]) for r in c.execute(
-                "SELECT day FROM away WHERE slack_id = ?", (slack_id,))}
+            pattern = {
+                (r[0], r[1])
+                for r in c.execute("SELECT weekday, slot FROM availability WHERE slack_id = ?", (slack_id,))
+            }
+            away = {date.fromisoformat(r[0]) for r in c.execute("SELECT day FROM away WHERE slack_id = ?", (slack_id,))}
         return pattern, away
 
-    def set_availability(self, slack_id: str, pattern: set[tuple[int, int]], away: set[date], now: datetime,
-                         c: sqlite3.Connection | None = None) -> None:
+    def set_availability(
+        self,
+        slack_id: str,
+        pattern: set[tuple[int, int]],
+        away: set[date],
+        now: datetime,
+        c: sqlite3.Connection | None = None,
+    ) -> None:
         with self._use(c) as c:
             c.execute("DELETE FROM availability WHERE slack_id = ?", (slack_id,))
             c.execute("DELETE FROM away WHERE slack_id = ?", (slack_id,))
@@ -189,28 +205,35 @@ class DB:
     def unnotified(self, week: date) -> list[str]:
         """People with no coffee in the sent round who haven't had the "no match" DM."""
         with self.tx() as c:
-            return [r[0] for r in c.execute(
-                "SELECT slack_id FROM round_people WHERE week = ? AND outcome = 'none' AND notified = 0",
-                (week.isoformat(),))]
+            return [
+                r[0]
+                for r in c.execute(
+                    "SELECT slack_id FROM round_people WHERE week = ? AND outcome = 'none' AND notified = 0",
+                    (week.isoformat(),),
+                )
+            ]
 
     def outcomes(self, before: date) -> list[sqlite3.Row]:
         """round_people rows for rounds before `before`, newest first."""
         with self.tx() as c:
-            return c.execute("SELECT * FROM round_people WHERE week < ? ORDER BY week DESC",
-                             (before.isoformat(),)).fetchall()
+            return c.execute(
+                "SELECT * FROM round_people WHERE week < ? ORDER BY week DESC", (before.isoformat(),)
+            ).fetchall()
 
     def mark_notified(self, week: date, slack_id: str) -> None:
         with self.tx() as c:
-            c.execute("UPDATE round_people SET notified = 1 WHERE week = ? AND slack_id = ?",
-                      (week.isoformat(), slack_id))
+            c.execute(
+                "UPDATE round_people SET notified = 1 WHERE week = ? AND slack_id = ?", (week.isoformat(), slack_id)
+            )
 
     def coffee(self, coffee_id: int, c: sqlite3.Connection | None = None) -> Coffee | None:
         with self._use(c) as c:
             row = c.execute("SELECT * FROM coffees WHERE id = ?", (coffee_id,)).fetchone()
             return _coffee(row) if row else None
 
-    def coffees(self, week: date | None = None, status: str | None = None,
-                c: sqlite3.Connection | None = None) -> list[Coffee]:
+    def coffees(
+        self, week: date | None = None, status: str | None = None, c: sqlite3.Connection | None = None
+    ) -> list[Coffee]:
         sql, args = "SELECT * FROM coffees WHERE 1=1", []
         if week:
             sql, args = sql + " AND week = ?", [*args, week.isoformat()]

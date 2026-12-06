@@ -65,9 +65,14 @@ def create_app(db: DB, cfg: Config, client: WebClient) -> FastAPI:
         return user if user and db.person(user) else None
 
     def coffee_summary(user: str, coffees) -> list[dict]:
-        return [{"id": c.id, "when": fmt_slot(c.start),
-                 "with": (db.person(c.partner_of(user)) or {"name": "your partner"})["name"]}
-                for c in coffees]
+        return [
+            {
+                "id": c.id,
+                "when": fmt_slot(c.start),
+                "with": (db.person(c.partner_of(user)) or {"name": "your partner"})["name"],
+            }
+            for c in coffees
+        ]
 
     @app.get("/healthz")
     def healthz():
@@ -80,19 +85,22 @@ def create_app(db: DB, cfg: Config, client: WebClient) -> FastAPI:
             return page({"error": "expired"}, 401)
         pattern, away = db.availability(user)
         today = cfg.now().date()
-        return page({
-            "frequencyLabel": FREQUENCY_LABELS[person["frequency"]],
-            "pattern": sorted(pattern),
-            "away": sorted(d.isoformat() for d in away if d >= today),
-            "today": today.isoformat(),
-            "lastDay": (cfg.last_week + timedelta(days=4)).isoformat(),  # Friday of the last pairing week
-        })
+        return page(
+            {
+                "frequencyLabel": FREQUENCY_LABELS[person["frequency"]],
+                "pattern": sorted(pattern),
+                "away": sorted(d.isoformat() for d in away if d >= today),
+                "today": today.isoformat(),
+                "lastDay": (cfg.last_week + timedelta(days=4)).isoformat(),  # Friday of the last pairing week
+            }
+        )
 
     @app.post("/a/{token}")
     async def save(request: Request, user: str | None = Depends(user_for)):
         if not user:
-            return JSONResponse({"error": "This link has expired. Type /coffee in Slack for a new one."}, 401,
-                                headers=HEADERS)
+            return JSONResponse(
+                {"error": "This link has expired. Type /coffee in Slack for a new one."}, 401, headers=HEADERS
+            )
         try:
             pattern, away, confirmed = parse_availability(await request.json(), cfg)
         except BadInput as e:
@@ -108,8 +116,12 @@ def create_app(db: DB, cfg: Config, client: WebClient) -> FastAPI:
 
         for c in clashing:
             try:
-                announce_cancel(client, c, f"<@{user}> is no longer free then, so this coffee is "
-                                           "cancelled. You'll both be matched again next week.")
+                announce_cancel(
+                    client,
+                    c,
+                    f"<@{user}> is no longer free then, so this coffee is "
+                    "cancelled. You'll both be matched again next week.",
+                )
             except SlackApiError as e:
                 log.warning("cancel notice for coffee %s failed: %s", c.id, e.response.get("error"))
         try:

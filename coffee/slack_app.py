@@ -65,11 +65,14 @@ def match_blocks(coffee: Coffee) -> list[dict]:
         return [section(f"~☕ <@{coffee.a}> × <@{coffee.b}>: *{fmt_slot(start)}*~\nCancelled for this week.")]
     return [
         section(f"☕ <@{coffee.a}> × <@{coffee.b}>: *{fmt_slot(start)}*\n{MEET_HINT}"),
-        {"type": "actions", "elements": [
-            button("Reschedule this coffee", "reschedule", str(coffee.id), style="primary"),
-            button("Can't do this week", "cancel", str(coffee.id), style="danger"),
-            button("Edit my weekly availability", "avail_link"),
-        ]},
+        {
+            "type": "actions",
+            "elements": [
+                button("Reschedule this coffee", "reschedule", str(coffee.id), style="primary"),
+                button("Can't do this week", "cancel", str(coffee.id), style="danger"),
+                button("Edit my weekly availability", "avail_link"),
+            ],
+        },
     ]
 
 
@@ -84,11 +87,14 @@ def preview_blocks(week: date, p: Proposal) -> list[dict]:
     w = f"{week.isoformat()}|{p.revision}"
     return [
         section(text),
-        {"type": "actions", "elements": [
-            button("Send now", "admin_send", w, style="primary"),
-            button("Re-roll", "admin_reroll", w),
-            button("Hold", "admin_hold", w, style="danger"),
-        ]},
+        {
+            "type": "actions",
+            "elements": [
+                button("Send now", "admin_send", w, style="primary"),
+                button("Re-roll", "admin_reroll", w),
+                button("Hold", "admin_hold", w, style="danger"),
+            ],
+        },
     ]
 
 
@@ -104,8 +110,9 @@ def home_view(db: DB, cfg: Config, user: str) -> dict:
     else:
         pattern, away = db.availability(user)
         upcoming = db.upcoming_coffees(user, cfg.now())
-        options = [{"text": {"type": "plain_text", "text": label}, "value": key}
-                   for key, label in FREQUENCY_LABELS.items()]
+        options = [
+            {"text": {"type": "plain_text", "text": label}, "value": key} for key, label in FREQUENCY_LABELS.items()
+        ]
         freq = next((o for o in options if o["value"] == p["frequency"]), options[1])
         status = "⏸️ Paused" if p["paused"] else "✅ Active"
         avail = f"{len(pattern)} half-hour slots a week" if pattern else "⚠️ No availability set yet"
@@ -114,12 +121,19 @@ def home_view(db: DB, cfg: Config, user: str) -> dict:
         lines = [f"• {fmt_slot(c.start)} with <@{c.partner_of(user)}>" for c in upcoming]
         blocks = [
             section(f"☕ *Coffee bot*: {status}\n*Availability:* {avail}"),
-            {"type": "actions", "elements": [
-                button("Set availability", "avail_open", url=availability_url(cfg.base_url, cfg.secret_key, user),
-                       style="primary"),
-                {"type": "static_select", "action_id": "set_frequency", "options": options, "initial_option": freq},
-                button("Resume" if p["paused"] else "Pause", "toggle_pause"),
-            ]},
+            {
+                "type": "actions",
+                "elements": [
+                    button(
+                        "Set availability",
+                        "avail_open",
+                        url=availability_url(cfg.base_url, cfg.secret_key, user),
+                        style="primary",
+                    ),
+                    {"type": "static_select", "action_id": "set_frequency", "options": options, "initial_option": freq},
+                    button("Resume" if p["paused"] else "Pause", "toggle_pause"),
+                ],
+            },
             section("*Upcoming coffees*\n" + ("\n".join(lines) or "_None yet._")),
         ]
     return {"type": "home", "blocks": blocks}
@@ -182,9 +196,13 @@ def notify(client: WebClient, db: DB, cfg: Config, week: date) -> None:
         db.update_coffee(c.id, channel=channel, ts=msg["ts"])
     for pid in db.unnotified(week):
         try:
-            client.chat_postMessage(channel=pid, text=(
-                f"No coffee match for the {fmt_week(week)}, sorry! You'll get first pick next week. "
-                "More free slots make a match likelier."))
+            client.chat_postMessage(
+                channel=pid,
+                text=(
+                    f"No coffee match for the {fmt_week(week)}, sorry! You'll get first pick next week. "
+                    "More free slots make a match likelier."
+                ),
+            )
         except (SlackApiError, OSError, IncompleteRead) as e:
             log.warning("no-match DM to %s failed: %s", pid, e)
             if _retry_delivery(e):
@@ -246,8 +264,10 @@ HELP = (
 
 def register(app: App, db: DB, cfg: Config) -> None:
     def link_text(user: str) -> str:
-        return (f"Here's your personal availability link (valid 24h, don't share it):\n"
-                f"{availability_url(cfg.base_url, cfg.secret_key, user)}")
+        return (
+            f"Here's your personal availability link (valid 24h, don't share it):\n"
+            f"{availability_url(cfg.base_url, cfg.secret_key, user)}"
+        )
 
     def parse_monday(arg: str) -> date:
         try:
@@ -306,11 +326,17 @@ def register(app: App, db: DB, cfg: Config) -> None:
         if sub == "add" and len(args) >= 3:
             return add_person(client, db, args[1], args[2], args[3] if len(args) > 3 else None)
         if sub == "announce":
-            client.chat_postMessage(channel=channel, text="Coffee bot", blocks=[
-                section("☕ *Coffee bot is here!* Get paired with other fellows and RMs for 30-min coffees "
-                        "at the office. Pick how often and when you're free, and the bot books the slot."),
-                {"type": "actions", "elements": [button("Join coffee", "join", style="primary")]},
-            ])
+            client.chat_postMessage(
+                channel=channel,
+                text="Coffee bot",
+                blocks=[
+                    section(
+                        "☕ *Coffee bot is here!* Get paired with other fellows and RMs for 30-min coffees "
+                        "at the office. Pick how often and when you're free, and the bot books the slot."
+                    ),
+                    {"type": "actions", "elements": [button("Join coffee", "join", style="primary")]},
+                ],
+            )
             return "Announced."
         return HELP
 
@@ -323,13 +349,20 @@ def register(app: App, db: DB, cfg: Config) -> None:
         ack()
         user = body["user"]["id"]
         if not db.person(user):
-            return respond(response_type="ephemeral", replace_original=False,
-                           text="You're not on the coffee roster yet. Ask an admin to add you.")
+            return respond(
+                response_type="ephemeral",
+                replace_original=False,
+                text="You're not on the coffee roster yet. Ask an admin to add you.",
+            )
         db.update_person(user, cfg.now(), joined=1)
         publish_home(client, db, cfg, user)
-        client.chat_postMessage(channel=user, text=(
-            "Welcome to coffee bot ☕ Set your free slots and how often you'd like coffee "
-            "on my *Home* tab, or here:\n" + link_text(user)))
+        client.chat_postMessage(
+            channel=user,
+            text=(
+                "Welcome to coffee bot ☕ Set your free slots and how often you'd like coffee "
+                "on my *Home* tab, or here:\n" + link_text(user)
+            ),
+        )
 
     @app.action("set_frequency")
     def set_frequency(ack, body, client):
@@ -360,15 +393,26 @@ def register(app: App, db: DB, cfg: Config) -> None:
         coffee_id = int(body["actions"][0]["value"])
         options = run.reschedule_options(db, coffee_id, cfg.now())
         if not options:
-            return respond(response_type="ephemeral", replace_original=False,
-                           text="No other slot this week where you're both free. You could use *Can't do this week*.")
-        respond(response_type="ephemeral", replace_original=False, text="Pick a new time", blocks=[
-            section("Pick a new time:"),
-            {"type": "actions", "elements": [
-                button(fmt_slot(s), f"reschedule_pick_{i}", f"{coffee_id}|{s.isoformat()}")
-                for i, s in enumerate(options)
-            ]},
-        ])
+            return respond(
+                response_type="ephemeral",
+                replace_original=False,
+                text="No other slot this week where you're both free. You could use *Can't do this week*.",
+            )
+        respond(
+            response_type="ephemeral",
+            replace_original=False,
+            text="Pick a new time",
+            blocks=[
+                section("Pick a new time:"),
+                {
+                    "type": "actions",
+                    "elements": [
+                        button(fmt_slot(s), f"reschedule_pick_{i}", f"{coffee_id}|{s.isoformat()}")
+                        for i, s in enumerate(options)
+                    ],
+                },
+            ],
+        )
 
     @app.action(re.compile(r"^reschedule_pick_\d$"))
     def reschedule_pick(ack, body, respond, client):
@@ -376,10 +420,11 @@ def register(app: App, db: DB, cfg: Config) -> None:
         coffee_id, iso = body["actions"][0]["value"].split("|")
         if not (coffee := run.reschedule(db, int(coffee_id), datetime.fromisoformat(iso), cfg.now())):
             return respond(replace_original=True, text="That slot's no longer available.")
-        client.chat_update(channel=coffee.channel, ts=coffee.ts, text="Coffee rescheduled",
-                           blocks=match_blocks(coffee))
-        client.chat_postMessage(channel=coffee.channel, text=(
-            f"🔁 <@{body['user']['id']}> moved this coffee to *{fmt_slot(coffee.start)}*."))
+        client.chat_update(channel=coffee.channel, ts=coffee.ts, text="Coffee rescheduled", blocks=match_blocks(coffee))
+        client.chat_postMessage(
+            channel=coffee.channel,
+            text=(f"🔁 <@{body['user']['id']}> moved this coffee to *{fmt_slot(coffee.start)}*."),
+        )
         respond(delete_original=True)
 
     @app.action("cancel")
@@ -387,12 +432,16 @@ def register(app: App, db: DB, cfg: Config) -> None:
         ack()
         if not (coffee := run.cancel(db, int(body["actions"][0]["value"]))):
             return
-        announce_cancel(client, coffee, f"<@{body['user']['id']}> can't make it this week. "
-                                        "No worries, you'll both be matched again next week.")
+        announce_cancel(
+            client,
+            coffee,
+            f"<@{body['user']['id']}> can't make it this week. No worries, you'll both be matched again next week.",
+        )
 
     def admin_button(action_id: str):
         """Register an admin preview button. The handler gets (client, respond, week, revision);
         a RoundError becomes the reply."""
+
         def wrap(fn):
             @app.action(action_id)
             def handler(ack, body, client, respond):
@@ -404,7 +453,9 @@ def register(app: App, db: DB, cfg: Config) -> None:
                     fn(client, respond, date.fromisoformat(week), int(revision))
                 except RoundError as e:
                     respond(replace_original=False, text=str(e))
+
             return handler
+
         return wrap
 
     @admin_button("admin_send")

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from coffee import run
 from coffee.tokens import make_token
 from coffee.web import create_app
-from tests.test_run import W1, W2, add, config, db  # noqa: F401 (db fixture)
+from tests.test_run import W1, W2, add, config
 from tests.test_slack import FakeClient, posts
 
 
@@ -54,22 +54,28 @@ def test_save(db, web, slack):
     assert any(name == "views_publish" for name, _ in slack.calls)  # Home tab refreshed
 
 
-@pytest.mark.parametrize("body", [
-    {"pattern": [[5, 0]]},           # Saturday
-    {"pattern": [[0, 18]]},          # 18:00
-    {"pattern": "nope"},
-    {"away": ["not-a-date"]},
-    [1, 2],
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"pattern": [[5, 0]]},  # Saturday
+        {"pattern": [[0, 18]]},  # 18:00
+        {"pattern": "nope"},
+        {"away": ["not-a-date"]},
+        [1, 2],
+    ],
+)
 def test_rejects_bad_input(db, web, body):
     add(db, "a")
     assert web.post(url("a"), json=body).status_code == 400
 
 
-@pytest.mark.parametrize(("user", "status", "error"), [
-    ("a", 400, "Couldn't read that. Reload the page and try again."),
-    ("unknown", 401, "This link has expired. Type /coffee in Slack for a new one."),
-])
+@pytest.mark.parametrize(
+    ("user", "status", "error"),
+    [
+        ("a", 400, "Couldn't read that. Reload the page and try again."),
+        ("unknown", 401, "This link has expired. Type /coffee in Slack for a new one."),
+    ],
+)
 def test_malformed_json(db, web, user, status, error):
     add(db, "a")
     resp = web.post(url(user), content="{", headers={"Content-Type": "application/json"})

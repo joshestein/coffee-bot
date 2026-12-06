@@ -43,8 +43,14 @@ def main(path: str) -> None:
         rows = list(csv.DictReader(f))
     # RMs first, so fellows' RMs resolve.
     for row in sorted(rows, key=lambda r: r["role"] != "rm"):
-        msg = add_person(client, db, row["email"].strip(), row["role"].strip(),
-                         row.get("rm_email", "").strip() or None, row["name"].strip())
+        msg = add_person(
+            client,
+            db,
+            row["email"].strip(),
+            row["role"].strip(),
+            row.get("rm_email", "").strip() or None,
+            row["name"].strip(),
+        )
         print(f"{row['email']}: {msg}")
 
 
