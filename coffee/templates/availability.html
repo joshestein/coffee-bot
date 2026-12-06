@@ -85,8 +85,6 @@
   .chip button { border: 0; padding: 0 4px; font-size: 18px; line-height: 1; color: var(--muted); }
   .chip button:hover { background: none; color: var(--danger); }
 
-  .clash { margin-top: 24px; padding: 12px 16px; border-left: 3px solid var(--danger); background: var(--sand); }
-  .clash ul { margin: 8px 0 16px; padding-left: 20px; }
   .actions { display: flex; gap: 12px; align-items: center; margin-top: 32px; }
   .status { font-size: 14px; color: var(--muted); }
   .status.error { color: var(--danger); }
@@ -119,13 +117,6 @@
       </div>
       <ul class="chips" id="away-list"></ul>
     </section>
-
-    <div class="clash" id="clash" hidden role="alert">
-      <b>This cancels:</b>
-      <ul id="clash-list"></ul>
-      <button type="button" class="primary" id="clash-confirm">Save anyway</button>
-      <button type="button" id="clash-back">Back</button>
-    </div>
 
     <div class="actions">
       <button type="button" class="primary" id="save">Save</button>
@@ -223,39 +214,28 @@
   // Save
   const status = document.getElementById('status');
   const saveBtn = document.getElementById('save');
-  const clash = document.getElementById('clash');
-  let pendingCancel = [];
-  function dirty() { status.textContent = ''; status.className = 'status'; clash.hidden = true; pendingCancel = []; }
+  function dirty() { status.textContent = ''; status.className = 'status'; }
 
-  async function save(cancel = []) {
+  async function save() {
     saveBtn.disabled = true; status.className = 'status'; status.textContent = '';
     try {
       const res = await fetch(location.pathname, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pattern: [...selected].map(k => k.split(',').map(Number)), away: [...away], cancel }),
+        body: JSON.stringify({ pattern: [...selected].map(k => k.split(',').map(Number)), away: [...away] }),
       });
       const body = await res.json().catch(() => ({}));
-      if (res.status === 409) {
-        pendingCancel = body.clashes.map(c => c.id);
-        document.getElementById('clash-list').replaceChildren(...body.clashes.map(c =>
-          Object.assign(document.createElement('li'), { textContent: `${c.when} with ${c.with}` })));
-        clash.hidden = false; status.textContent = '';
-        document.getElementById('clash-confirm').focus();
-      } else if (!res.ok) {
+      if (!res.ok) {
         status.className = 'status error'; status.textContent = body.error || "Couldn't save. Try again.";
+      } else if (body.conflicts.length) {
+        status.textContent = `Saved. Still booked outside your availability: ${body.conflicts.join('; ')}. Open the coffee DM in Slack to reschedule or cancel.`;
       } else {
-        clash.hidden = true;
-        status.textContent = body.cancelled
-          ? `Saved. ${body.cancelled} cancelled.`
-          : 'Saved';
+        status.textContent = 'Saved';
       }
     } catch {
       status.className = 'status error'; status.textContent = "Couldn't save. Try again.";
     } finally { saveBtn.disabled = false; }
   }
-  saveBtn.onclick = () => save();
-  document.getElementById('clash-confirm').onclick = () => save(pendingCancel);
-  document.getElementById('clash-back').onclick = () => { clash.hidden = true; };
+  saveBtn.onclick = save;
 
   render(); renderAway();
 })();

@@ -20,8 +20,8 @@ Town office. All times SAST.
 - **Frequency:** 2/week, weekly, every 2 weeks, or monthly. Pausing preserves the selected frequency.
   - Weeks are counted in pairing weeks, so skipped weeks don't count.
 
-Edits apply to future rounds. If an edit clashes with a booked coffee, the page
-offers to cancel that coffee.
+Edits apply to future rounds. After saving, the page lists any booked coffees outside
+the new availability. Participants can reschedule or cancel those in the coffee DM.
 
 ## Weekly run
 

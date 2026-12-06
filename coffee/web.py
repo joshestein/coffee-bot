@@ -13,11 +13,10 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
-from coffee import run
 from coffee.config import Config
 from coffee.db import DB
-from coffee.schedule import SLOTS_PER_DAY, WEEKDAYS
-from coffee.slack_app import FREQUENCY_LABELS, announce_cancel, fmt_slot, publish_home
+from coffee.schedule import SLOTS_PER_DAY, WEEKDAYS, week_slots
+from coffee.slack_app import FREQUENCY_LABELS, fmt_slot, publish_home
 from coffee.tokens import read_token
 
 log = logging.getLogger(__name__)
@@ -36,21 +35,19 @@ class BadInput(ValueError):
     pass
 
 
-def parse_availability(body: dict, cfg: Config) -> tuple[set[tuple[int, int]], set[date], list[int]]:
-    """(pattern, away, coffee ids to cancel) from the page's JSON, or BadInput."""
+def parse_availability(body: dict) -> tuple[set[tuple[int, int]], set[date]]:
     if not isinstance(body, dict):
         raise BadInput("Couldn't read that. Reload the page and try again.")
     try:
         pattern = {(int(d), int(s)) for d, s in body.get("pattern", [])}
         away = {date.fromisoformat(d) for d in body.get("away", [])}
-        cancel = [int(i) for i in body.get("cancel", [])]
     except (TypeError, ValueError):
         raise BadInput("Couldn't read that. Reload the page and try again.") from None
     if any(d not in WEEKDAYS or not 0 <= s < SLOTS_PER_DAY for d, s in pattern):
         raise BadInput("Some slots are outside Mon–Fri, 09:00–18:00.")
     if len(away) > MAX_AWAY_DAYS:
         raise BadInput(f"At most {MAX_AWAY_DAYS} away days.")
-    return pattern, away, cancel
+    return pattern, away
 
 
 def create_app(db: DB, cfg: Config, client: WebClient) -> FastAPI:
@@ -63,16 +60,6 @@ def create_app(db: DB, cfg: Config, client: WebClient) -> FastAPI:
     def user_for(token: str) -> str | None:
         user = read_token(cfg.secret_key, token)
         return user if user and db.person(user) else None
-
-    def coffee_summary(user: str, coffees) -> list[dict]:
-        return [
-            {
-                "id": c.id,
-                "when": fmt_slot(c.start),
-                "with": (db.person(c.partner_of(user)) or {"name": "your partner"})["name"],
-            }
-            for c in coffees
-        ]
 
     @app.get("/healthz")
     def healthz():
@@ -102,32 +89,26 @@ def create_app(db: DB, cfg: Config, client: WebClient) -> FastAPI:
                 {"error": "This link has expired. Type /coffee in Slack for a new one."}, 401, headers=HEADERS
             )
         try:
-            pattern, away, confirmed = parse_availability(await request.json(), cfg)
+            pattern, away = parse_availability(await request.json())
         except BadInput as e:
             return JSONResponse({"error": str(e)}, 400, headers=HEADERS)
         except ValueError:
             return JSONResponse({"error": "Couldn't read that. Reload the page and try again."}, 400, headers=HEADERS)
-        return await run_in_threadpool(save_changes, user, pattern, away, confirmed)
+        return await run_in_threadpool(save_changes, user, pattern, away)
 
-    def save_changes(user: str, pattern: set[tuple[int, int]], away: set[date], confirmed: list[int]):
-        clashing = run.set_availability(db, user, pattern, away, confirmed, cfg.now())
-        if any(c.id not in confirmed for c in clashing):
-            return JSONResponse({"clashes": coffee_summary(user, clashing)}, 409, headers=HEADERS)
-
-        for c in clashing:
-            try:
-                announce_cancel(
-                    client,
-                    c,
-                    f"<@{user}> is no longer free then, so this coffee is "
-                    "cancelled. You'll both be matched again next week.",
-                )
-            except SlackApiError as e:
-                log.warning("cancel notice for coffee %s failed: %s", c.id, e.response.get("error"))
+    def save_changes(user: str, pattern: set[tuple[int, int]], away: set[date]):
+        now = cfg.now()
+        with db.tx(immediate=True) as c:
+            db.set_availability(user, pattern, away, now, c)
+            conflicts = [
+                fmt_slot(coffee.start)
+                for coffee in db.upcoming_coffees(user, now, c)
+                if coffee.start not in week_slots(coffee.week, pattern, away)
+            ]
         try:
             publish_home(client, db, cfg, user)
         except SlackApiError as e:
             log.warning("home refresh for %s failed: %s", user, e.response.get("error"))
-        return JSONResponse({"ok": True, "cancelled": len(clashing)}, headers=HEADERS)
+        return JSONResponse({"ok": True, "conflicts": conflicts}, headers=HEADERS)
 
     return app

@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Collection
-from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import NamedTuple
 
@@ -269,23 +267,6 @@ def reschedule_options(
             busy_days.add(other.start.date())
     options = sorted(s for s in free if s > now and s != current and s.date() not in busy_days)
     return options[:limit]
-
-
-def set_availability(
-    db: DB, user: str, pattern: set[tuple[int, int]], away: set[date], confirmed: Collection[int], now: datetime
-) -> list[Coffee]:
-    """Save new availability and cancel the booked coffees it clashes with, in one transaction.
-
-    Returns the clashing coffees. Saves and cancels nothing unless all are in `confirmed`.
-    """
-    with db.tx(immediate=True) as c:
-        clashing = [x for x in db.upcoming_coffees(user, now, c) if x.start not in week_slots(x.week, pattern, away)]
-        if any(x.id not in confirmed for x in clashing):
-            return clashing
-        db.set_availability(user, pattern, away, now, c)
-        for x in clashing:
-            db.update_coffee(x.id, c, status="cancelled")
-        return [replace(x, status="cancelled") for x in clashing]
 
 
 def coffees_to_remind(db: DB, now: datetime, minutes: int = 15) -> list[Coffee]:
