@@ -3,7 +3,9 @@ import time
 from datetime import date, timedelta
 from itertools import product
 
-from coffee.matching import Match, Person, WeekInput, match_week, pair_key, violations
+import pytest
+
+from coffee.matching import Match, MatchingFailed, Person, WeekInput, match_week, pair_key, violations
 from coffee.schedule import SLOTS_PER_DAY, WEEKDAYS, slot_start, week_slots
 
 MON = date(2026, 12, 7)
@@ -77,6 +79,60 @@ def test_repeat_allowed_as_last_resort():
 def test_rm_rm_avoided_when_alternative_exists():
     week = WeekInput([person("r1", "rm"), person("r2", "rm"), person("f1"), person("f2")])
     assert pair_key("r1", "r2") not in pairs(solve(week).matches)
+
+
+def only_pairs(people, allowed):
+    """Forbidden set that leaves only the `allowed` (a, b) pairs able to meet."""
+    ids = [p.id for p in people]
+    every = {pair_key(a, b) for i, a in enumerate(ids) for b in ids[i + 1:]}
+    return every - {pair_key(*p) for p in allowed}
+
+
+def test_coverage_beats_novelty():
+    # Path p0-p1-...-p9. Matching everyone needs the 5 repeats (p0p1, p2p3, ...);
+    # the 4 new pairs in between would leave p0 and p9 out.
+    ids = [f"p{i}" for i in range(10)]
+    people = [person(i) for i in ids]
+    path = list(zip(ids, ids[1:]))
+    week = WeekInput(
+        people,
+        forbidden=only_pairs(people, path),
+        met_weeks_ago={pair_key(*path[i]): 1 for i in range(0, 9, 2)},
+    )
+    result = solve(week)
+    assert len(result.matches) == 5 and result.shortfall == {}
+
+
+def test_priority_beats_novelty():
+    # b missed out last week and met a 2 weeks ago; c never met a.
+    people = [person("a"), person("b", priority=1), person("c")]
+    week = WeekInput(people, forbidden=only_pairs(people, ["ab", "ac"]),
+                     met_weeks_ago={pair_key("a", "b"): 2})
+    assert pairs(solve(week).matches) == {pair_key("a", "b")}
+
+
+def test_novelty_beats_rm_rm():
+    # 8-cycle r1-r2-f2-f3-r3-r4-f4-f1-r1 has two full schedules: all new with
+    # two RM<->RM pairs, or all mixed with one repeat (r1f1).
+    ids = ["r1", "r2", "f2", "f3", "r3", "r4", "f4", "f1"]
+    people = [person(i, "rm" if i[0] == "r" else "fellow") for i in ids]
+    cycle = list(zip(ids, ids[1:] + ids[:1]))
+    week = WeekInput(people, forbidden=only_pairs(people, cycle), met_weeks_ago={pair_key("r1", "f1"): 2})
+    assert pairs(solve(week).matches) == {pair_key(*p) for p in cycle[::2]}
+
+
+def test_recency_beats_rm_rm():
+    # Both schedules have one repeat: f1f2 met 5 weeks ago (with r1r2), r1f1 met last week.
+    people = [person("r1", "rm"), person("r2", "rm"), person("f1"), person("f2")]
+    week = WeekInput(people, forbidden=only_pairs(people, [("r1", "r2"), ("f1", "f2"), ("r1", "f1"), ("r2", "f2")]),
+                     met_weeks_ago={pair_key("f1", "f2"): 5, pair_key("r1", "f1"): 1})
+    assert pairs(solve(week).matches) == {pair_key("r1", "r2"), pair_key("f1", "f2")}
+
+
+def test_timeout_raises_matching_failed():
+    week = WeekInput([person(f"p{i}") for i in range(10)])
+    with pytest.raises(MatchingFailed):
+        match_week(week, time_limit_s=0.0)
 
 
 def test_twice_weekly_gets_two_partners_on_different_days():

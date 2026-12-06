@@ -17,14 +17,10 @@ from itertools import combinations
 
 from ortools.sat.python import cp_model
 
-# Objective weights. MATCH dominates so that matching someone always beats
-# leaving them out (repeats and RM<->RM pairs are a last resort, not forbidden).
-MATCH = 1000
-PRIORITY = 100  # per priority point, per person in the pair
-NEVER_MET = 300
-REPEAT_PER_WEEK = 20  # repeat pairs score by how long ago they met...
-REPEAT_CAP = 200  # ...always below NEVER_MET
-RM_RM_PENALTY = 150
+# The objective is lexicographic (see docs/spec.md, "Preferences"): each tier
+# only breaks ties in the tiers above it. `tier_weights` turns the per-pair tier
+# scores into one weighted sum that keeps this order exactly.
+RECENCY_CAP = 10  # repeats that met this many weeks ago or more score the same
 NOISE = 5  # random tie-breaking, varies per seed (re-roll)
 
 Pair = frozenset[str]
@@ -75,13 +71,30 @@ class MatchingFailed(RuntimeError):
     """The solver found no solution (e.g. timed out). Not the same as 'nobody matched'."""
 
 
-def pair_weight(a: Person, b: Person, met_weeks_ago: dict[Pair, int], rng: random.Random) -> int:
-    w = MATCH + PRIORITY * (a.priority + b.priority)
+def pair_scores(a: Person, b: Person, met_weeks_ago: dict[Pair, int]) -> tuple[int, ...]:
+    """Score of one coffee between a and b in each tier, strongest first. All >= 0."""
     ago = met_weeks_ago.get(pair_key(a.id, b.id))
-    w += NEVER_MET if ago is None else min(ago * REPEAT_PER_WEEK, REPEAT_CAP)
-    if a.role == "rm" and b.role == "rm":
-        w -= RM_RM_PENALTY
-    return w + rng.randint(0, NOISE)
+    return (
+        1,  # coverage
+        a.priority**2 + b.priority**2,  # people who missed out recently
+        1 if ago is None else 0,  # new pair
+        0 if ago is None else min(ago, RECENCY_CAP),  # repeat that met long ago
+        0 if a.role == b.role == "rm" else 1,  # not RM<->RM
+    )
+
+
+def tier_weights(maxima: list[int], max_matches: int) -> list[int]:
+    """Weight per tier such that one unit in a tier outweighs every tier below it.
+
+    `maxima[i]` is the highest score one coffee can get in tier i; at most
+    `max_matches` coffees are booked, so tier i's total is at most
+    max_matches * maxima[i].
+    """
+    weights, scale = [], 1
+    for m in reversed(maxima):
+        weights.append(scale)
+        scale *= max_matches * m + 1
+    return weights[::-1]
 
 
 def violations(week: WeekInput, matches: list[Match]) -> list[str]:
@@ -114,7 +127,8 @@ def match_week(week: WeekInput, seed: int = 0, time_limit_s: float = 10.0) -> We
     x: dict[tuple[str, str, date], cp_model.IntVar] = {}
     by_person_day: dict[tuple[str, date], list[cp_model.IntVar]] = defaultdict(list)
     by_person: dict[str, list[cp_model.IntVar]] = defaultdict(list)
-    obj_vars, obj_weights = [], []
+    obj_vars: list[cp_model.IntVar] = []
+    obj_scores: list[tuple[int, ...]] = []  # pair_scores + noise, per var
 
     for a, b in combinations(people, 2):
         if pair_key(a.id, b.id) in week.forbidden:
@@ -122,7 +136,7 @@ def match_week(week: WeekInput, seed: int = 0, time_limit_s: float = 10.0) -> We
         days = sorted({s.date() for s in a.free & b.free})
         if not days:
             continue
-        w = pair_weight(a, b, week.met_weeks_ago, rng)
+        scores = pair_scores(a, b, week.met_weeks_ago)
         day_vars = []
         for day in days:
             v = model.new_bool_var("")
@@ -132,7 +146,7 @@ def match_week(week: WeekInput, seed: int = 0, time_limit_s: float = 10.0) -> We
                 by_person_day[(pid, day)].append(v)
                 by_person[pid].append(v)
             obj_vars.append(v)
-            obj_weights.append(w + rng.randint(0, 1))  # spreads coffees across days
+            obj_scores.append((*scores, rng.randint(0, NOISE)))  # noise per day spreads coffees
         model.add_at_most_one(day_vars)  # a pair meets at most once a week
 
     for vs in by_person_day.values():
@@ -140,13 +154,17 @@ def match_week(week: WeekInput, seed: int = 0, time_limit_s: float = 10.0) -> We
     for p in people:
         model.add(cp_model.LinearExpr.sum(by_person[p.id]) <= p.due)
 
+    maxima = [max(col) for col in zip(*obj_scores)]
+    weights = tier_weights(maxima, max_matches=sum(p.due for p in people) // 2)
+    obj_weights = [sum(s * w for s, w in zip(scores, weights)) for scores in obj_scores]
     model.maximize(cp_model.LinearExpr.weighted_sum(obj_vars, obj_weights))
     solver = cp_model.CpSolver()
     solver.parameters.random_seed = seed
     solver.parameters.num_workers = 1  # deterministic for a given seed
     solver.parameters.max_time_in_seconds = time_limit_s
-    if solver.solve(model) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        raise MatchingFailed(solver.status_name())
+    status = solver.solve(model)
+    if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        raise MatchingFailed(solver.status_name(status))
 
     free = {p.id: p.free for p in people}
     matches = []
