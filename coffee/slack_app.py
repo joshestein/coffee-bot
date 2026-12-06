@@ -348,8 +348,9 @@ def register(app: App, db: DB, cfg: Config) -> None:
         client.chat_postMessage(
             channel=user,
             text=(
-                "Welcome to coffee bot ☕ Set your free slots and how often you'd like coffee "
-                "on my *Home* tab, or here:\n" + link_text(user)
+                "Welcome to Coffee Bot ☕ Use the link below to choose when you’re free. "
+                "To change how often you meet or to pause, open Coffee Bot’s *Home* tab.\n\n"
+                + link_text(user)
             ),
         )
 
