@@ -32,11 +32,12 @@ def page_data(resp):
 
 
 def test_page_shows_saved_availability(db, web):
-    add(db, "a", pattern={(0, 0), (4, 17)})
+    add(db, "a", pattern={(0, 0), (4, 17)}, freq="twice_weekly")
     resp = web.get(url("a"))
     assert resp.status_code == 200
     assert resp.headers["referrer-policy"] == "no-referrer"
     data = page_data(resp)
+    assert data["frequencyLabel"] == "2 coffees per pairing week"
     assert data["pattern"] == [[0, 0], [4, 17]]
 
 
