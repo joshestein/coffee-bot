@@ -261,6 +261,11 @@ def reschedule_options(db: DB, coffee_id: int, now: datetime, limit: int | None 
     return options[:limit]
 
 
+def clashes(db: DB, user: str, pattern: set[tuple[int, int]], away: set[date], now: datetime) -> list[Coffee]:
+    """Upcoming booked coffees `user` would no longer be free for under new availability."""
+    return [c for c in db.upcoming_coffees(user, now) if c.start not in week_slots(c.week, pattern, away)]
+
+
 def coffees_to_remind(db: DB, now: datetime, minutes: int = 15) -> list[Coffee]:
     soon = now + timedelta(minutes=minutes)
     return [

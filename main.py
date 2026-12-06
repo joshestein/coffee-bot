@@ -1,8 +1,10 @@
 """Entry point: Slack (Socket Mode) plus the scheduled jobs."""
 
 import logging
+import os
 from datetime import datetime
 
+import uvicorn
 from apscheduler.schedulers.background import BackgroundScheduler
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
@@ -11,6 +13,7 @@ from coffee.config import Config
 from coffee.db import DB
 from coffee.schedule import TZ
 from coffee.slack_app import register, tick
+from coffee.web import create_app
 
 
 def main() -> None:
@@ -25,7 +28,9 @@ def main() -> None:
     sched.add_job(tick, "interval", minutes=1, args=(app.client, db, cfg), next_run_time=datetime.now(TZ))
     sched.start()
 
-    SocketModeHandler(app, cfg.slack_app_token).start()
+    SocketModeHandler(app, cfg.slack_app_token).connect()  # Slack runs in background threads
+    uvicorn.run(create_app(db, cfg, app.client), host="0.0.0.0", port=int(os.environ.get("PORT", "8001")),
+                proxy_headers=True, log_level="info")
 
 
 if __name__ == "__main__":

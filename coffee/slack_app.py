@@ -132,6 +132,14 @@ def publish_home(client: WebClient, db: DB, cfg: Config, user: str) -> None:
     client.views_publish(user_id=user, view=home_view(db, cfg, user))
 
 
+def announce_cancel(client: WebClient, coffee: Coffee, text: str) -> None:
+    """Strike through a cancelled coffee's match message and say why, in the pair's group DM."""
+    if not coffee.ts:
+        return  # never announced, so nothing to take back
+    client.chat_update(channel=coffee.channel, ts=coffee.ts, text="Coffee cancelled", blocks=match_blocks(coffee))
+    client.chat_postMessage(channel=coffee.channel, text=text)
+
+
 def post_preview(client: WebClient, db: DB, cfg: Config, week: date, reroll: bool = False) -> None:
     p = run.propose(db, cfg, week, reroll=reroll)
     for admin in cfg.admin_ids:
@@ -379,10 +387,8 @@ def register(app: App, db: DB, cfg: Config) -> None:
         ack()
         if not (coffee := run.cancel(db, int(body["actions"][0]["value"]))):
             return
-        client.chat_update(channel=coffee.channel, ts=coffee.ts, text="Coffee cancelled",
-                           blocks=match_blocks(coffee))
-        client.chat_postMessage(channel=coffee.channel, text=(
-            f"<@{body['user']['id']}> can't make it this week. No worries, you'll both be matched again next week."))
+        announce_cancel(client, coffee, f"<@{body['user']['id']}> can't make it this week. "
+                                        "No worries, you'll both be matched again next week.")
 
     def admin_button(action_id: str):
         """Register an admin preview button. The handler gets (client, respond, week, revision);
