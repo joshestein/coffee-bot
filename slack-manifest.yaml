@@ -1,0 +1,33 @@
+# Paste into https://api.slack.com/apps -> Create New App -> From a manifest.
+display_information:
+  name: Coffee Bot
+  description: Pairs fellows and RMs for 30-min coffees.
+features:
+  app_home:
+    home_tab_enabled: true
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: true
+  bot_user:
+    display_name: coffee
+    always_online: true
+  slash_commands:
+    - command: /coffee
+      description: Your availability link, pause/resume, admin commands
+      usage_hint: "[pause | resume | admin ...]"
+      should_escape: false
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+      - commands
+      - im:write
+      - mpim:write
+      - users:read
+      - users:read.email
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_home_opened
+  interactivity:
+    is_enabled: true
+  socket_mode_enabled: true

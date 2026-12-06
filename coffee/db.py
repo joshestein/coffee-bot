@@ -1,0 +1,162 @@
+"""SQLite storage. One short-lived connection per transaction (safe across the
+Slack, scheduler and web threads)."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import date, datetime
+from typing import Iterator
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS people (
+    slack_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL CHECK (role IN ('fellow', 'rm')),
+    rm_id TEXT,                          -- the fellow's RM (slack_id)
+    joined INTEGER NOT NULL DEFAULT 0,
+    paused INTEGER NOT NULL DEFAULT 0,
+    frequency TEXT NOT NULL DEFAULT 'weekly',
+    priority INTEGER NOT NULL DEFAULT 0, -- see CONTEXT.md
+    settings_updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS availability (
+    slack_id TEXT NOT NULL,
+    weekday INTEGER NOT NULL,
+    slot INTEGER NOT NULL,
+    PRIMARY KEY (slack_id, weekday, slot)
+);
+CREATE TABLE IF NOT EXISTS away (
+    slack_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    PRIMARY KEY (slack_id, day)
+);
+CREATE TABLE IF NOT EXISTS skip_weeks (week TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS rounds (
+    week TEXT PRIMARY KEY,               -- Monday of the pairing week
+    status TEXT NOT NULL CHECK (status IN ('proposed', 'held', 'sent')),
+    seed INTEGER NOT NULL,
+    shortfall TEXT NOT NULL DEFAULT ''   -- comma-separated ids who missed out
+);
+CREATE TABLE IF NOT EXISTS coffees (
+    id INTEGER PRIMARY KEY,
+    week TEXT NOT NULL,
+    a TEXT NOT NULL,
+    b TEXT NOT NULL,
+    start TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('proposed', 'booked', 'cancelled')),
+    channel TEXT,
+    ts TEXT,
+    reminded INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS coffees_week ON coffees (week);
+"""
+
+
+class DB:
+    def __init__(self, path: str):
+        self.path = path
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with self.tx() as c:
+            c.execute("PRAGMA journal_mode=WAL")
+            c.executescript(SCHEMA)
+
+    @contextmanager
+    def tx(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.path, timeout=10)
+        conn.row_factory = sqlite3.Row
+        try:
+            with conn:  # commits, or rolls back on error
+                yield conn
+        finally:
+            conn.close()
+
+    # People -----------------------------------------------------------------
+
+    def upsert_person(self, slack_id: str, name: str, email: str, role: str, rm_id: str | None) -> None:
+        with self.tx() as c:
+            c.execute(
+                """INSERT INTO people (slack_id, name, email, role, rm_id) VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT (slack_id) DO UPDATE SET
+                     name = excluded.name, email = excluded.email,
+                     role = excluded.role, rm_id = excluded.rm_id""",
+                (slack_id, name, email, role, rm_id),
+            )
+
+    def person(self, slack_id: str) -> sqlite3.Row | None:
+        with self.tx() as c:
+            return c.execute("SELECT * FROM people WHERE slack_id = ?", (slack_id,)).fetchone()
+
+    def people(self) -> list[sqlite3.Row]:
+        with self.tx() as c:
+            return c.execute("SELECT * FROM people ORDER BY name").fetchall()
+
+    def update_person(self, slack_id: str, now: datetime, **fields) -> None:
+        allowed = {"joined", "paused", "frequency"}
+        assert fields and set(fields) <= allowed, fields
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        with self.tx() as c:
+            c.execute(
+                f"UPDATE people SET {cols}, settings_updated_at = ? WHERE slack_id = ?",
+                (*fields.values(), now.isoformat(), slack_id),
+            )
+
+    # Availability -----------------------------------------------------------
+
+    def availability(self, slack_id: str) -> tuple[set[tuple[int, int]], set[date]]:
+        with self.tx() as c:
+            pattern = {(r[0], r[1]) for r in c.execute(
+                "SELECT weekday, slot FROM availability WHERE slack_id = ?", (slack_id,))}
+            away = {date.fromisoformat(r[0]) for r in c.execute(
+                "SELECT day FROM away WHERE slack_id = ?", (slack_id,))}
+        return pattern, away
+
+    def set_availability(self, slack_id: str, pattern: set[tuple[int, int]], away: set[date], now: datetime) -> None:
+        with self.tx() as c:
+            c.execute("DELETE FROM availability WHERE slack_id = ?", (slack_id,))
+            c.execute("DELETE FROM away WHERE slack_id = ?", (slack_id,))
+            c.executemany("INSERT INTO availability VALUES (?, ?, ?)", [(slack_id, d, s) for d, s in pattern])
+            c.executemany("INSERT INTO away VALUES (?, ?)", [(slack_id, d.isoformat()) for d in away])
+            c.execute("UPDATE people SET settings_updated_at = ? WHERE slack_id = ?", (now.isoformat(), slack_id))
+
+    # Calendar ---------------------------------------------------------------
+
+    def skip_weeks(self) -> set[date]:
+        with self.tx() as c:
+            return {date.fromisoformat(r[0]) for r in c.execute("SELECT week FROM skip_weeks")}
+
+    def add_skip_week(self, week: date) -> None:
+        with self.tx() as c:
+            c.execute("INSERT OR IGNORE INTO skip_weeks VALUES (?)", (week.isoformat(),))
+
+    # Rounds and coffees -----------------------------------------------------
+
+    def round(self, week: date) -> sqlite3.Row | None:
+        with self.tx() as c:
+            return c.execute("SELECT * FROM rounds WHERE week = ?", (week.isoformat(),)).fetchone()
+
+    def set_round_status(self, week: date, status: str) -> None:
+        with self.tx() as c:
+            c.execute("UPDATE rounds SET status = ? WHERE week = ?", (status, week.isoformat()))
+
+    def coffee(self, coffee_id: int) -> sqlite3.Row | None:
+        with self.tx() as c:
+            return c.execute("SELECT * FROM coffees WHERE id = ?", (coffee_id,)).fetchone()
+
+    def coffees(self, week: date | None = None, status: str | None = None) -> list[sqlite3.Row]:
+        sql, args = "SELECT * FROM coffees WHERE 1=1", []
+        if week:
+            sql, args = sql + " AND week = ?", [*args, week.isoformat()]
+        if status:
+            sql, args = sql + " AND status = ?", [*args, status]
+        with self.tx() as c:
+            return c.execute(sql + " ORDER BY start, id", args).fetchall()
+
+    def update_coffee(self, coffee_id: int, **fields) -> None:
+        allowed = {"status", "start", "channel", "ts", "reminded"}
+        assert fields and set(fields) <= allowed, fields
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        with self.tx() as c:
+            c.execute(f"UPDATE coffees SET {cols} WHERE id = ?", (*fields.values(), coffee_id))

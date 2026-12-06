@@ -25,7 +25,7 @@ offers to cancel that coffee.
 
 ## Weekly run
 
-- Pairing weeks: Dec 7, Dec 14, then Jan 4 – Feb 8. The break weeks (Dec 21,
+- Pairing weeks: Dec 14, then Jan 4 – Feb 8. The break weeks (Dec 21,
   Dec 28) are skipped.
 - Each run books the following week:
   - **Fri 10:00:** admins get a preview with Send / Re-roll / Hold.
@@ -90,6 +90,5 @@ repeats.
 ## Launch
 
 1. Test in a private Slack workspace.
-2. Install in PIBBSS Wed Dec 2.
-3. Announce Thu Dec 3.
-4. First run Fri Dec 4.
+2. Install in PIBBSS and announce by Wed Dec 9.
+3. First run Fri Dec 11 (for the week of Dec 14).
