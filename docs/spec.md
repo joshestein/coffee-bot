@@ -37,10 +37,14 @@ Hard rules:
 - both people are free in the booked slot
 - RMs are never paired with their own fellows
 
-Preferences, strongest first:
-1. People who missed out recently.
-2. Pairs who haven't met. Repeats happen only as a last resort.
-3. Avoiding RM↔RM pairs.
+Preferences, strictly in this order (each one only breaks ties in the ones
+above it):
+1. Most coffees booked.
+2. People who missed out recently: score `priority²` per coffee they get.
+3. Pairs who haven't met. Fewest repeats first, then the repeats that met
+   longest ago.
+4. Fewest RM↔RM pairs.
+5. Random tie-break (varies per seed).
 
 Matching uses CP-SAT over (pair, day). The exact slot within the day is picked
 afterwards. Re-roll uses a new seed and treats the last proposal's pairs as
