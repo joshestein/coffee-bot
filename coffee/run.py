@@ -208,30 +208,38 @@ def hold(db: DB, cfg: Config, week: date, revision: int | None = None) -> None:
 def send(db: DB, cfg: Config, week: date, revision: int | None = None, include_held: bool = True) -> list[Coffee]:
     """Book the proposal and record who missed out, once. Returns the booked coffees.
 
-    A proposed coffee at a slot one of its pair is no longer free for (they changed their
-    availability after the preview) is dropped, and both people count as missed out.
-    The scheduled send passes include_held=False so a held round is left alone.
+    Keep valid previewed coffees in time order, up to each person's current frequency.
+    Record outcomes against the current due counts in the same booking transaction.
     """
     w = week.isoformat()
     with db.tx(immediate=True) as c:
-        _require_pairing_week(db, cfg, week, c)
-        rnd = _unsent_round(db, c, week, ("proposed", "held") if include_held else ("proposed",), revision)
+        calendar = _require_pairing_week(db, cfg, week, c)
+        _unsent_round(db, c, week, ("proposed", "held") if include_held else ("proposed",), revision)
         proposed = db.coffees(week, "proposed", c)
         now = cfg.now()
         if any(p.start <= now for p in proposed):
             raise RoundError(
                 f"Some proposed slots for {week} have passed. Run `/coffee admin reroll` for a fresh proposal."
             )
-        missed = [s for s in rnd["shortfall"].split(",") if s]
-        stale = [
-            p for p in proposed if any(p.start not in week_slots(week, *db.availability(pid, c)) for pid in (p.a, p.b))
-        ]
-        c.executemany("DELETE FROM coffees WHERE id = ?", [(p.id,) for p in stale])
-        proposed = [p for p in proposed if p not in stale]
-        missed += [pid for p in stale for pid in (p.a, p.b)]
+        current = build_week(db, week, calendar, now)
+        people = {p.id: p for p in current.people}
+        remaining = {p.id: p.due for p in current.people}
+        booked = []
+        for coffee in proposed:
+            pair = (coffee.a, coffee.b)
+            if pair_key(*pair) in current.forbidden or any(
+                remaining.get(pid, 0) == 0 or coffee.start not in people[pid].free for pid in pair
+            ):
+                c.execute("DELETE FROM coffees WHERE id = ?", (coffee.id,))
+                continue
+            booked.append(coffee)
+            for pid in pair:
+                remaining[pid] -= 1
+
+        missed = [pid for pid, count in remaining.items() if count > 0]
         c.executemany(
-            "INSERT OR REPLACE INTO round_people (week, slack_id, outcome) VALUES (?, ?, ?)",
-            [(w, pid, o) for pid, o in outcomes(proposed, missed).items()],
+            "INSERT INTO round_people (week, slack_id, outcome) VALUES (?, ?, ?)",
+            [(w, pid, o) for pid, o in outcomes(booked, missed).items()],
         )
         c.execute("UPDATE coffees SET status = 'booked' WHERE week = ? AND status = 'proposed'", (w,))
         c.execute("UPDATE rounds SET status = 'sent' WHERE week = ?", (w,))

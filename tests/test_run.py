@@ -309,3 +309,36 @@ def test_skip_during_matching_prevents_new_proposal(db, monkeypatch):
     with pytest.raises(RoundError, match="isn't a pairing week"):
         run.propose(db, config(), W1)
     assert db.round(W1) is None
+
+
+def test_pause_after_preview_updates_bookings_and_shortfalls(db):
+    for sid in "abc":
+        add(db, sid)
+    preview = run.propose(db, config(), W1)
+    (coffee,) = preview.coffees
+    for sid in [coffee.a, *preview.missed]:
+        db.update_person(sid, FRI, paused=1)
+    assert run.send(db, config(), W1) == []
+    assert db.unnotified(W1) == [coffee.b]
+    assert run.priorities(db, W2) == {coffee.b: 1}
+
+
+def test_lower_frequency_keeps_first_previewed_coffee(db):
+    add(db, "a", freq="twice_weekly")
+    for sid in "bc":
+        add(db, sid)
+    first, second = run.propose(db, config(), W1).coffees
+    db.update_person("a", FRI, frequency="weekly")
+    assert [c.id for c in run.send(db, config(), W1)] == [first.id]
+    assert run.priorities(db, W2) == {second.partner_of("a"): 1}
+
+
+def test_frequency_change_uses_previous_bookings(db):
+    for sid in "ab":
+        add(db, sid)
+    run.propose(db, config(), W1)
+    run.send(db, config(), W1)
+    assert run.propose(db, config(), W2).coffees
+    db.update_person("a", FRI, frequency="biweekly")
+    assert run.send(db, config(), W2) == []
+    assert db.unnotified(W2) == ["b"]
