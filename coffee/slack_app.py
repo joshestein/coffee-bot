@@ -66,9 +66,9 @@ def match_blocks(coffee: Coffee) -> list[dict]:
     return [
         section(f"☕ <@{coffee.a}> × <@{coffee.b}>: *{fmt_slot(start)}*\n{MEET_HINT}"),
         {"type": "actions", "elements": [
-            button("Reschedule", "reschedule", str(coffee.id)),
+            button("Reschedule this coffee", "reschedule", str(coffee.id), style="primary"),
             button("Can't do this week", "cancel", str(coffee.id), style="danger"),
-            button("Update availability", "avail_link"),
+            button("Edit my weekly availability", "avail_link"),
         ]},
     ]
 
