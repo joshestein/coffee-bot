@@ -174,7 +174,7 @@
   function render() {
     cells.forEach(c => c.setAttribute('aria-pressed', selected.has(c.dataset.k)));
     const n = selected.size;
-    summary.textContent = n ? `${n / 2} h a week` : '';
+    summary.textContent = `${n} possible ${n === 1 ? 'time' : 'times'} selected`;
   }
   function setCell(k, on) { on ? selected.add(k) : selected.delete(k); dirty(); }
 
