@@ -1,4 +1,4 @@
-"""Settings from environment variables."""
+"""Settings: secrets and deployment from environment variables, the fellowship calendar in code."""
 
 from __future__ import annotations
 
@@ -9,8 +9,12 @@ from datetime import date, datetime
 from coffee.schedule import TZ
 
 
-def _dates(raw: str) -> frozenset[date]:
-    return frozenset(date.fromisoformat(s.strip()) for s in raw.split(",") if s.strip())
+DEFAULT_DB_PATH = "/data/coffee.db"
+
+# Pairing weeks (Mondays). Admins can skip more weeks at runtime (`/coffee admin skip`).
+FIRST_WEEK = date(2026, 12, 14)
+LAST_WEEK = date(2027, 2, 8)
+BREAK_WEEKS = frozenset({date(2026, 12, 21), date(2026, 12, 28)})
 
 
 @dataclass(frozen=True)
@@ -21,9 +25,9 @@ class Config:
     base_url: str
     db_path: str
     admin_ids: frozenset[str]
-    first_week: date
-    last_week: date
-    skip_weeks: frozenset[date]
+    first_week: date = FIRST_WEEK
+    last_week: date = LAST_WEEK
+    skip_weeks: frozenset[date] = BREAK_WEEKS
     fixed_now: datetime | None = None  # NOW=... for testing runs
 
     @classmethod
@@ -37,11 +41,8 @@ class Config:
             slack_app_token=env["SLACK_APP_TOKEN"],
             secret_key=env["SECRET_KEY"],
             base_url=env.get("BASE_URL", "http://localhost:8001").rstrip("/"),
-            db_path=env.get("DB_PATH", "/data/coffee.db"),
+            db_path=env.get("DB_PATH", DEFAULT_DB_PATH),
             admin_ids=frozenset(s.strip() for s in env.get("ADMIN_SLACK_IDS", "").split(",") if s.strip()),
-            first_week=date.fromisoformat(env.get("FIRST_WEEK", "2026-12-14")),
-            last_week=date.fromisoformat(env.get("LAST_WEEK", "2027-02-08")),
-            skip_weeks=_dates(env.get("SKIP_WEEKS", "2026-12-21,2026-12-28")),
             fixed_now=datetime.fromisoformat(now).replace(tzinfo=TZ) if now else None,
         )
 
