@@ -102,8 +102,7 @@ def home_view(db: DB, cfg: Config, user: str) -> dict:
         ]
     else:
         pattern, away = db.availability(user)
-        upcoming = [c for c in db.coffees(status="booked")
-                    if user in (c.a, c.b) and c.start > cfg.now()]
+        upcoming = db.upcoming_coffees(user, cfg.now())
         options = [{"text": {"type": "plain_text", "text": label}, "value": key}
                    for key, label in FREQUENCY_LABELS.items()]
         freq = next((o for o in options if o["value"] == p["frequency"]), options[1])

@@ -110,6 +110,21 @@ def test_past_slots_not_booked(db):
     assert c.start.date() == date(2026, 12, 8)
 
 
+def test_upcoming_coffees_for_each_participant(db):
+    for sid in "abcd":
+        add(db, sid)
+    run.propose(db, config(), W1)
+    assert db.upcoming_coffees("a", FRI) == []
+
+    for coffee in run.send(db, config(), W1):
+        for user, partner in ((coffee.a, coffee.b), (coffee.b, coffee.a)):
+            (upcoming,) = db.upcoming_coffees(user, FRI)
+            assert upcoming == coffee and upcoming.partner_of(user) == partner
+            assert db.upcoming_coffees(user, coffee.start) == []
+        run.cancel(db, coffee.id)
+        assert db.upcoming_coffees(coffee.a, FRI) == []
+
+
 def test_reschedule_options(db):
     add(db, "a", pattern={(0, 0), (1, 0), (1, 1), (2, 0)})
     add(db, "b", pattern={(0, 0), (1, 0), (1, 1), (2, 0)})

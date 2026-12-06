@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Iterator
 
+from coffee.schedule import TZ
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS people (
     slack_id TEXT PRIMARY KEY,
@@ -215,6 +217,15 @@ class DB:
             sql, args = sql + " AND status = ?", [*args, status]
         with self._use(c) as c:
             return [_coffee(row) for row in c.execute(sql + " ORDER BY start, id", args)]
+
+    def upcoming_coffees(self, user: str, now: datetime) -> list[Coffee]:
+        with self.tx() as c:
+            rows = c.execute(
+                """SELECT * FROM coffees WHERE status = 'booked' AND (a = ? OR b = ?)
+                   AND start > ? ORDER BY start, id""",
+                (user, user, now.astimezone(TZ).isoformat()),
+            )
+            return [_coffee(row) for row in rows]
 
     def update_coffee(self, coffee_id: int, c: sqlite3.Connection | None = None, **fields) -> None:
         allowed = {"status", "start", "channel", "ts", "reminded"}
