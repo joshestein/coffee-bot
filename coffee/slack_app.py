@@ -12,6 +12,7 @@ from slack_sdk import WebClient
 from coffee import run
 from coffee.config import Config
 from coffee.db import DB
+from coffee.run import Proposal, RoundError
 from coffee.schedule import FREQUENCIES, week_for_run
 from coffee.tokens import availability_url
 
@@ -69,12 +70,13 @@ def match_blocks(coffee) -> list[dict]:
     ]
 
 
-def preview_blocks(week: date, coffees, missed: list[str]) -> list[dict]:
-    lines = [f"• <@{c['a']}> × <@{c['b']}>: {fmt_slot(datetime.fromisoformat(c['start']))}" for c in coffees]
-    text = f"*Proposed coffees for the {fmt_week(week)}* (sends at 12:00 unless held)\n" + ("\n".join(lines) or "_No pairs._")
-    if missed:
-        text += "\n\n*No match:* " + ", ".join(f"<@{m}>" for m in missed)
-    w = week.isoformat()
+def preview_blocks(week: date, p: Proposal) -> list[dict]:
+    lines = [f"• <@{c['a']}> × <@{c['b']}>: {fmt_slot(datetime.fromisoformat(c['start']))}" for c in p.coffees]
+    when = "held: use *Send now* when ready" if p.held else "sends at 12:00 unless held"
+    text = f"*Proposed coffees for the {fmt_week(week)}* ({when})\n" + ("\n".join(lines) or "_No pairs._")
+    if p.missed:
+        text += "\n\n*No match:* " + ", ".join(f"<@{m}>" for m in p.missed)
+    w = f"{week.isoformat()}|{p.revision}"
     return [
         section(text),
         {"type": "actions", "elements": [
@@ -128,15 +130,15 @@ def publish_home(client: WebClient, db: DB, cfg: Config, user: str) -> None:
 
 
 def post_preview(client: WebClient, db: DB, cfg: Config, week: date, reroll: bool = False) -> None:
-    coffees = run.propose(db, week, run.weeks(cfg, db), cfg.now(), reroll=reroll)
-    missed = [s for s in db.round(week)["shortfall"].split(",") if s]
+    p = run.propose(db, cfg, week, reroll=reroll)
     for admin in cfg.admin_ids:
-        client.chat_postMessage(channel=admin, text="Coffee preview", blocks=preview_blocks(week, coffees, missed))
+        client.chat_postMessage(channel=admin, text="Coffee preview", blocks=preview_blocks(week, p))
 
 
-def deliver(client: WebClient, db: DB, cfg: Config, week: date) -> int:
-    """Book the week's proposal and message everyone. Returns coffees booked."""
-    booked, missed = run.send(db, week)
+def deliver(client: WebClient, db: DB, cfg: Config, week: date, revision: int | None = None,
+            include_held: bool = True) -> str:
+    """Book the week's proposal and message everyone. Returns a summary for admins."""
+    booked, missed = run.send(db, cfg, week, revision, include_held=include_held)
     for c in booked:
         channel = client.conversations_open(users=f"{c['a']},{c['b']}")["channel"]["id"]
         msg = client.chat_postMessage(channel=channel, text="You've got a coffee ☕", blocks=match_blocks(c))
@@ -145,7 +147,7 @@ def deliver(client: WebClient, db: DB, cfg: Config, week: date) -> int:
         client.chat_postMessage(channel=pid, text=(
             f"No coffee match for the {fmt_week(week)}, sorry! You'll get first pick next week. "
             "More free slots make a match likelier."))
-    return len(booked)
+    return f"Sent {len(booked)} coffees for the {fmt_week(week)}."
 
 
 def remind(client: WebClient, db: DB, cfg: Config) -> None:
@@ -171,8 +173,21 @@ def register(app: App, db: DB, cfg: Config) -> None:
         return (f"Here's your personal availability link (valid 24h, don't share it):\n"
                 f"{availability_url(cfg.base_url, cfg.secret_key, user)}")
 
-    def target_week(arg: str | None) -> date | None:
-        return date.fromisoformat(arg) if arg else week_for_run(cfg.now().date(), run.weeks(cfg, db))
+    def parse_monday(arg: str) -> date:
+        try:
+            day = date.fromisoformat(arg)
+        except ValueError:
+            raise RoundError(f"`{arg}` isn't a date. Use `YYYY-MM-DD` (a Monday).") from None
+        if day.weekday() != 0:
+            raise RoundError(f"{day} is a {day:%A}. Use the Monday of the week.")
+        return day
+
+    def target_week(arg: str | None) -> date:
+        if arg:
+            return parse_monday(arg)
+        if week := week_for_run(cfg.now().date(), run.weeks(cfg, db)):
+            return week
+        raise RoundError("No pairing week coming up in the next 7 days. Pass a date: `YYYY-MM-DD` (a Monday).")
 
     @app.command("/coffee")
     def coffee_cmd(ack, command, respond, client):
@@ -188,15 +203,16 @@ def register(app: App, db: DB, cfg: Config) -> None:
             publish_home(client, db, cfg, user)
             return respond("Paused ⏸️" if args[0] == "pause" else "Resumed ✅")
         if args[0] == "admin" and user in cfg.admin_ids:
-            return respond(admin_cmd(client, user, command["channel_id"], args[1:]))
+            try:
+                return respond(admin_cmd(client, command["channel_id"], args[1:]))
+            except RoundError as e:
+                return respond(str(e))
         respond(HELP)
 
-    def admin_cmd(client, user, channel, args) -> str:
+    def admin_cmd(client, channel, args) -> str:
         sub = args[0] if args else "help"
         if sub in ("preview", "send", "reroll", "hold"):
             week = target_week(args[1] if len(args) > 1 else None)
-            if not week:
-                return "No pairing week coming up in the next 7 days. Pass a date: `YYYY-MM-DD` (a Monday)."
             if sub == "preview":
                 post_preview(client, db, cfg, week)
                 return f"Preview for the {fmt_week(week)} sent to admins."
@@ -204,12 +220,13 @@ def register(app: App, db: DB, cfg: Config) -> None:
                 post_preview(client, db, cfg, week, reroll=True)
                 return f"Re-rolled the {fmt_week(week)}."
             if sub == "hold":
-                db.set_round_status(week, "held")
+                run.hold(db, cfg, week)
                 return f"Held the {fmt_week(week)}. Use `/coffee admin send` to send it."
-            return f"Sent {deliver(client, db, cfg, week)} coffees for the {fmt_week(week)}."
+            return deliver(client, db, cfg, week)
         if sub == "skip" and len(args) == 2:
-            db.add_skip_week(date.fromisoformat(args[1]))
-            return f"Week of {args[1]} will be skipped."
+            week = parse_monday(args[1])
+            run.skip(db, week)
+            return f"The {fmt_week(week)} will be skipped."
         if sub == "add" and len(args) >= 3:
             from coffee.roster import add_person
             return add_person(client, db, args[1], args[2], args[3] if len(args) > 3 else None)
@@ -307,28 +324,33 @@ def register(app: App, db: DB, cfg: Config) -> None:
         client.chat_postMessage(channel=coffee["channel"], text=(
             f"<@{body['user']['id']}> can't make it this week. No worries, you'll both be matched again next week."))
 
-    def admin_action(body) -> tuple[str, date] | None:
-        user = body["user"]["id"]
-        return (user, date.fromisoformat(body["actions"][0]["value"])) if user in cfg.admin_ids else None
+    def admin_button(action_id: str):
+        """Register an admin preview button. The handler gets (client, respond, week, revision);
+        a RoundError becomes the reply."""
+        def wrap(fn):
+            @app.action(action_id)
+            def handler(ack, body, client, respond):
+                ack()
+                if body["user"]["id"] not in cfg.admin_ids:
+                    return
+                week, revision = body["actions"][0]["value"].split("|")
+                try:
+                    fn(client, respond, date.fromisoformat(week), int(revision))
+                except RoundError as e:
+                    respond(replace_original=False, text=str(e))
+            return handler
+        return wrap
 
-    @app.action("admin_send")
-    def admin_send(ack, body, client, respond):
-        ack()
-        if (a := admin_action(body)) and db.round(a[1])["status"] != "sent":
-            n = deliver(client, db, cfg, a[1])
-            respond(replace_original=False, text=f"Sent {n} coffees for the {fmt_week(a[1])}.")
+    @admin_button("admin_send")
+    def admin_send(client, respond, week, revision):
+        respond(replace_original=False, text=deliver(client, db, cfg, week, revision))
 
-    @app.action("admin_reroll")
-    def admin_reroll(ack, body, client, respond):
-        ack()
-        if (a := admin_action(body)) and db.round(a[1])["status"] != "sent":
-            coffees = run.propose(db, a[1], run.weeks(cfg, db), cfg.now(), reroll=True)
-            missed = [s for s in db.round(a[1])["shortfall"].split(",") if s]
-            respond(replace_original=True, text="Coffee preview", blocks=preview_blocks(a[1], coffees, missed))
+    @admin_button("admin_reroll")
+    def admin_reroll(client, respond, week, revision):
+        p = run.propose(db, cfg, week, reroll=True, revision=revision)
+        respond(replace_original=True, text="Coffee preview", blocks=preview_blocks(week, p))
 
-    @app.action("admin_hold")
-    def admin_hold(ack, body, respond):
-        ack()
-        if (a := admin_action(body)) and db.round(a[1])["status"] != "sent":
-            db.set_round_status(a[1], "held")
-            respond(replace_original=False, text="Held. Use `/coffee admin send` when ready.")
+    @admin_button("admin_hold")
+    def admin_hold(client, respond, week, revision):
+        run.hold(db, cfg, week, revision)
+        respond(replace_original=False, text="Held. Use *Send now* or `/coffee admin send` when ready.")

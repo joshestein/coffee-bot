@@ -4,13 +4,20 @@ from itertools import product
 import pytest
 
 from coffee import run
+from coffee.config import Config
+from coffee.run import RoundError
 from coffee.db import DB
 from coffee.schedule import SLOTS_PER_DAY, TZ, WEEKDAYS, pairing_weeks
 
 WEEKS = pairing_weeks(date(2026, 12, 7), date(2027, 2, 8), {date(2026, 12, 21), date(2026, 12, 28)})
-W1, W2 = date(2026, 12, 7), date(2026, 12, 14)
+W1, W2 = WEEKS[:2]
 FRI = datetime(2026, 12, 4, 10, 0, tzinfo=TZ)
 ALL = set(product(WEEKDAYS, range(SLOTS_PER_DAY)))
+
+
+def config(now=FRI):
+    return Config("xoxb", "xapp", "secret", "https://coffee.test", ":memory:", frozenset({"admin"}),
+                  W1, WEEKS[-1], frozenset({date(2026, 12, 21), date(2026, 12, 28)}), fixed_now=now)
 
 
 @pytest.fixture
@@ -31,19 +38,20 @@ def pairs(coffees):
 def test_propose_and_send(db):
     for s in "abcd":
         add(db, s)
-    proposed = run.propose(db, W1, WEEKS, FRI)
-    assert len(proposed) == 2
-    booked, missed = run.send(db, W1)
-    assert len(booked) == 2 and missed == []
+    p = run.propose(db, config(), W1)
+    assert len(p.coffees) == 2 and p.missed == []
+    assert len(run.send(db, config(), W1)[0]) == 2
     assert db.round(W1)["status"] == "sent"
-    with pytest.raises(ValueError):
-        run.propose(db, W1, WEEKS, FRI)
+    with pytest.raises(RoundError):
+        run.propose(db, config(), W1)
+    with pytest.raises(RoundError):  # only once
+        run.send(db, config(), W1)
 
 
 def test_rm_not_matched_with_own_fellow(db):
     add(db, "rm", role="rm")
     add(db, "f", rm="rm")
-    assert run.propose(db, W1, WEEKS, FRI) == []
+    assert run.propose(db, config(), W1).coffees == []
 
 
 def test_unjoined_and_paused_excluded(db):
@@ -51,62 +59,62 @@ def test_unjoined_and_paused_excluded(db):
     add(db, "b", joined=False)
     add(db, "c")
     db.update_person("c", FRI, paused=1)
-    assert run.propose(db, W1, WEEKS, FRI) == []
+    assert run.propose(db, config(), W1).coffees == []
 
 
 def test_missed_out_raises_priority_and_resets(db):
     for s in "abc":
         add(db, s)
-    run.propose(db, W1, WEEKS, FRI)
-    _, missed = run.send(db, W1)
-    assert len(missed) == 1
-    assert db.person(missed[0])["priority"] == 1
+    (missed,) = run.propose(db, config(), W1).missed
+    run.send(db, config(), W1)
+    assert db.person(missed)["priority"] == 1
     # Next week the person who missed out is matched first, and their priority resets.
-    run.propose(db, W2, WEEKS, FRI + timedelta(days=7))
-    run.send(db, W2)
-    assert db.person(missed[0])["priority"] == 0
+    run.propose(db, config(FRI + timedelta(days=7)), W2)
+    run.send(db, config(FRI + timedelta(days=7)), W2)
+    assert db.person(missed)["priority"] == 0
 
 
 def test_history_avoids_repeats(db):
     for s in "abcd":
         add(db, s)
-    run.propose(db, W1, WEEKS, FRI)
-    run.send(db, W1)
+    run.propose(db, config(), W1)
+    run.send(db, config(), W1)
     first = pairs(db.coffees(W1, "booked"))
-    run.propose(db, W2, WEEKS, FRI + timedelta(days=7))
+    run.propose(db, config(FRI + timedelta(days=7)), W2)
     assert pairs(db.coffees(W2, "proposed")).isdisjoint(first)
 
 
 def test_reroll_avoids_last_proposal(db):
     for s in "abcd":
         add(db, s)
-    first = pairs(run.propose(db, W1, WEEKS, FRI))
-    second = pairs(run.propose(db, W1, WEEKS, FRI, reroll=True))
-    assert first.isdisjoint(second)
+    first = run.propose(db, config(), W1)
+    second = run.propose(db, config(), W1, reroll=True)
+    assert pairs(first.coffees).isdisjoint(pairs(second.coffees))
     assert db.round(W1)["seed"] == 1
+    assert second.revision == first.revision + 1
 
 
 def test_biweekly_skips_a_week(db):
     for s in "abcd":
         add(db, s, freq="biweekly")
-    run.propose(db, W1, WEEKS, FRI)
-    run.send(db, W1)
-    assert run.propose(db, W2, WEEKS, FRI + timedelta(days=7)) == []
+    run.propose(db, config(), W1)
+    run.send(db, config(), W1)
+    assert run.propose(db, config(FRI + timedelta(days=7)), W2).coffees == []
 
 
 def test_past_slots_not_booked(db):
     add(db, "a", pattern={(0, 0), (1, 0)})
     add(db, "b", pattern={(0, 0), (1, 0)})
     late = datetime(2026, 12, 7, 12, 0, tzinfo=TZ)  # Monday noon: Monday 09:00 has passed
-    (c,) = run.propose(db, W1, WEEKS, late)
+    (c,) = run.propose(db, config(late), W1).coffees
     assert datetime.fromisoformat(c["start"]).date() == date(2026, 12, 8)
 
 
 def test_reschedule_options(db):
     add(db, "a", pattern={(0, 0), (1, 0), (1, 1), (2, 0)})
     add(db, "b", pattern={(0, 0), (1, 0), (1, 1), (2, 0)})
-    run.propose(db, W1, WEEKS, FRI)
-    (c,) = run.send(db, W1)[0]
+    run.propose(db, config(), W1)
+    (c,) = run.send(db, config(), W1)[0]
     options = run.reschedule_options(db, c["id"], FRI)
     assert datetime.fromisoformat(c["start"]) not in options
     assert len(options) == 3
@@ -115,10 +123,100 @@ def test_reschedule_options(db):
 def test_reminders(db):
     add(db, "a", pattern={(0, 0)})
     add(db, "b", pattern={(0, 0)})
-    run.propose(db, W1, WEEKS, FRI)
-    (c,) = run.send(db, W1)[0]
+    run.propose(db, config(), W1)
+    (c,) = run.send(db, config(), W1)[0]
     start = datetime.fromisoformat(c["start"])
     assert run.coffees_to_remind(db, start - timedelta(minutes=30)) == []
     assert [r["id"] for r in run.coffees_to_remind(db, start - timedelta(minutes=10))] == [c["id"]]
     db.update_coffee(c["id"], reminded=1)
     assert run.coffees_to_remind(db, start - timedelta(minutes=10)) == []
+
+
+def test_stale_revision_rejected(db):
+    for s in "abcd":
+        add(db, s)
+    first = run.propose(db, config(), W1)
+    latest = run.propose(db, config(), W1, reroll=True)
+    for stale in (lambda: run.send(db, config(), W1, first.revision),
+                  lambda: run.hold(db, config(), W1, first.revision),
+                  lambda: run.propose(db, config(), W1, reroll=True, revision=first.revision)):
+        with pytest.raises(RoundError, match="out of date"):
+            stale()
+    assert pairs(run.send(db, config(), W1, latest.revision)[0]) == pairs(latest.coffees)
+
+
+def test_round_sent_while_matching(db, monkeypatch):
+    for s in "abcd":
+        add(db, s)
+    run.propose(db, config(), W1)
+    real = run.match_week
+
+    def send_meanwhile(*args, **kw):
+        run.send(db, config(), W1)  # e.g. the noon send lands mid-reroll
+        return real(*args, **kw)
+
+    monkeypatch.setattr(run, "match_week", send_meanwhile)
+    with pytest.raises(RoundError, match="sent while matching"):
+        run.propose(db, config(), W1, reroll=True)
+    assert len(db.coffees(W1, "booked")) == 2 and db.coffees(W1, "proposed") == []
+
+
+def test_hold(db):
+    for s in "ab":
+        add(db, s)
+    with pytest.raises(RoundError, match="Preview it first"):
+        run.hold(db, config(), W1)
+    run.propose(db, config(), W1)
+    run.hold(db, config(), W1)
+    with pytest.raises(RoundError):  # already held
+        run.hold(db, config(), W1)
+    assert run.propose(db, config(), W1, reroll=True).held  # re-roll keeps it held
+    with pytest.raises(RoundError):  # the scheduled send skips held rounds
+        run.send(db, config(), W1, include_held=False)
+    run.send(db, config(), W1)
+    with pytest.raises(RoundError):  # can't hold a sent round
+        run.hold(db, config(), W1)
+
+
+def test_send_rejects_passed_slots(db):
+    add(db, "a", pattern={(0, 0)})
+    add(db, "b", pattern={(0, 0)})
+    run.propose(db, config(), W1)
+    with pytest.raises(RoundError, match="passed"):
+        run.send(db, config(datetime(2026, 12, 7, 12, 0, tzinfo=TZ)), W1)
+
+
+def test_preview_reuses_saved_proposal(db, monkeypatch):
+    for sid in "abc":
+        add(db, sid)
+    cfg = config()
+    original = run.propose(db, cfg, W1)
+    run.hold(db, cfg, W1)
+    monkeypatch.setattr(run, "match_week", lambda *a, **kw: pytest.fail("preview reran the matcher"))
+    assert run.propose(db, cfg, W1) == original._replace(held=True)
+    assert len(run.send(db, cfg, W1, original.revision)[0]) == 1
+
+
+def test_skipped_week_rejects_saved_preview_controls(db):
+    cfg = config()
+    proposal = run.propose(db, cfg, W1)
+    run.skip(db, W1)
+    for action in (lambda: run.send(db, cfg, W1, proposal.revision),
+                   lambda: run.hold(db, cfg, W1, proposal.revision),
+                   lambda: run.propose(db, cfg, W1, reroll=True, revision=proposal.revision)):
+        with pytest.raises(RoundError, match="isn't a pairing week"):
+            action()
+    assert db.round(W1)["status"] == "proposed"
+
+
+def test_skip_during_matching_prevents_new_proposal(db, monkeypatch):
+    match = run.match_week
+
+    def skip_then_match(*args, **kwargs):
+        run.skip(db, W1)
+        return match(*args, **kwargs)
+
+    monkeypatch.setattr(run, "match_week", skip_then_match)
+    with pytest.raises(RoundError, match="isn't a pairing week"):
+        run.propose(db, config(), W1)
+    assert db.round(W1) is None

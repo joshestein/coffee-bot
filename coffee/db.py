@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS rounds (
     week TEXT PRIMARY KEY,               -- Monday of the pairing week
     status TEXT NOT NULL CHECK (status IN ('proposed', 'held', 'sent')),
     seed INTEGER NOT NULL,
-    shortfall TEXT NOT NULL DEFAULT ''   -- comma-separated ids who missed out
+    shortfall TEXT NOT NULL DEFAULT '',  -- comma-separated ids who missed out
+    revision INTEGER NOT NULL DEFAULT 1  -- +1 on every (re)proposal; admin buttons carry it
 );
 CREATE TABLE IF NOT EXISTS coffees (
     id INTEGER PRIMARY KEY,
@@ -61,13 +62,28 @@ class DB:
         with self.tx() as c:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(SCHEMA)
+            if "revision" not in {r[1] for r in c.execute("PRAGMA table_info(rounds)")}:
+                c.execute("ALTER TABLE rounds ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
 
     @contextmanager
-    def tx(self) -> Iterator[sqlite3.Connection]:
+    def _use(self, c: sqlite3.Connection | None) -> Iterator[sqlite3.Connection]:
+        """`c` if given (to read or write inside a caller's transaction), else a new transaction."""
+        if c:
+            yield c
+        else:
+            with self.tx() as new:
+                yield new
+
+    @contextmanager
+    def tx(self, immediate: bool = False) -> Iterator[sqlite3.Connection]:
+        """`immediate` takes the write lock before the first read, so a
+        check-then-write inside the block can't interleave with another writer."""
         conn = sqlite3.connect(self.path, timeout=10)
         conn.row_factory = sqlite3.Row
         try:
             with conn:  # commits, or rolls back on error
+                if immediate:
+                    conn.execute("BEGIN IMMEDIATE")
                 yield conn
         finally:
             conn.close()
@@ -122,35 +138,28 @@ class DB:
 
     # Calendar ---------------------------------------------------------------
 
-    def skip_weeks(self) -> set[date]:
-        with self.tx() as c:
+    def skip_weeks(self, c: sqlite3.Connection | None = None) -> set[date]:
+        with self._use(c) as c:
             return {date.fromisoformat(r[0]) for r in c.execute("SELECT week FROM skip_weeks")}
-
-    def add_skip_week(self, week: date) -> None:
-        with self.tx() as c:
-            c.execute("INSERT OR IGNORE INTO skip_weeks VALUES (?)", (week.isoformat(),))
 
     # Rounds and coffees -----------------------------------------------------
 
-    def round(self, week: date) -> sqlite3.Row | None:
-        with self.tx() as c:
+    def round(self, week: date, c: sqlite3.Connection | None = None) -> sqlite3.Row | None:
+        with self._use(c) as c:
             return c.execute("SELECT * FROM rounds WHERE week = ?", (week.isoformat(),)).fetchone()
-
-    def set_round_status(self, week: date, status: str) -> None:
-        with self.tx() as c:
-            c.execute("UPDATE rounds SET status = ? WHERE week = ?", (status, week.isoformat()))
 
     def coffee(self, coffee_id: int) -> sqlite3.Row | None:
         with self.tx() as c:
             return c.execute("SELECT * FROM coffees WHERE id = ?", (coffee_id,)).fetchone()
 
-    def coffees(self, week: date | None = None, status: str | None = None) -> list[sqlite3.Row]:
+    def coffees(self, week: date | None = None, status: str | None = None,
+                c: sqlite3.Connection | None = None) -> list[sqlite3.Row]:
         sql, args = "SELECT * FROM coffees WHERE 1=1", []
         if week:
             sql, args = sql + " AND week = ?", [*args, week.isoformat()]
         if status:
             sql, args = sql + " AND status = ?", [*args, status]
-        with self.tx() as c:
+        with self._use(c) as c:
             return c.execute(sql + " ORDER BY start, id", args).fetchall()
 
     def update_coffee(self, coffee_id: int, **fields) -> None:

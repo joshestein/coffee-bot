@@ -28,7 +28,7 @@ def friday_send(app: App, db: DB, cfg: Config) -> None:
     if not db.round(week):  # the 10:00 preview didn't run (e.g. bot was down)
         post_preview(app.client, db, cfg, week)
     if db.round(week)["status"] == "proposed":
-        deliver(app.client, db, cfg, week)
+        deliver(app.client, db, cfg, week, include_held=False)
 
 
 def main() -> None:

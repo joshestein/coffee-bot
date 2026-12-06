@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import date, datetime, timedelta
+from typing import NamedTuple
 
 from coffee.config import Config
 from coffee.db import DB
@@ -10,8 +12,34 @@ from coffee.matching import Person, WeekInput, match_week, pair_key
 from coffee.schedule import SLOT_MINUTES, coffees_due, pairing_weeks, week_slots, weeks_between
 
 
-def weeks(cfg: Config, db: DB) -> list[date]:
-    return pairing_weeks(cfg.first_week, cfg.last_week, set(cfg.skip_weeks) | db.skip_weeks())
+class RoundError(ValueError):
+    """A round change that can't happen. The message is shown to the admin."""
+
+
+class Proposal(NamedTuple):
+    revision: int
+    held: bool
+    coffees: list[sqlite3.Row]
+    missed: list[str]  # due more coffees than proposed (some may still have one)
+
+
+def weeks(cfg: Config, db: DB, c: sqlite3.Connection | None = None) -> list[date]:
+    return pairing_weeks(cfg.first_week, cfg.last_week, set(cfg.skip_weeks) | db.skip_weeks(c))
+
+
+def _pairing_weeks(db: DB, cfg: Config, week: date, c: sqlite3.Connection) -> list[date]:
+    calendar = weeks(cfg, db, c)
+    if week not in calendar:
+        raise RoundError(f"{week} isn't a pairing week.")
+    return calendar
+
+
+def skip(db: DB, week: date) -> None:
+    with db.tx(immediate=True) as c:
+        rnd = db.round(week, c)
+        if rnd and rnd["status"] == "sent":
+            raise RoundError(f"The round for {week} was already sent. Cancel its coffees instead.")
+        c.execute("INSERT OR IGNORE INTO skip_weeks VALUES (?)", (week.isoformat(),))
 
 
 def build_week(db: DB, week: date, all_weeks: list[date], now: datetime, reroll_pairs=frozenset()) -> WeekInput:
@@ -45,44 +73,106 @@ def build_week(db: DB, week: date, all_weeks: list[date], now: datetime, reroll_
     return WeekInput(people, forbidden, met)
 
 
-def propose(db: DB, week: date, all_weeks: list[date], now: datetime, reroll: bool = False) -> list:
-    """(Re)compute the proposal for `week`. Returns the proposed coffee rows."""
-    existing = db.round(week)
-    if existing and existing["status"] == "sent":
-        raise ValueError(f"round {week} already sent")
-    seed = existing["seed"] + 1 if existing and reroll else 0
-    old = db.coffees(week, "proposed") if reroll else []
-    week_input = build_week(db, week, all_weeks, now, frozenset(pair_key(c["a"], c["b"]) for c in old))
+def _revision(rnd: sqlite3.Row | None) -> int | None:
+    return rnd["revision"] if rnd else None
+
+
+def _check_revision(rnd: sqlite3.Row, revision: int | None) -> None:
+    if revision is not None and rnd["revision"] != revision:
+        raise RoundError("That preview is out of date. Use the latest one.")
+
+
+def _unsent_round(db: DB, c: sqlite3.Connection, week: date, statuses: tuple[str, ...],
+                  revision: int | None) -> sqlite3.Row:
+    """The round for `week`, if its status is one of `statuses` and it's at `revision` (if given)."""
+    rnd = db.round(week, c)
+    if not rnd or rnd["status"] not in statuses:
+        raise RoundError(f"No {' or '.join(statuses)} round for {week}"
+                         + (f" (it's {rnd['status']})." if rnd else ". Preview it first."))
+    _check_revision(rnd, revision)
+    return rnd
+
+
+def _proposal(db: DB, c: sqlite3.Connection, week: date, rnd: sqlite3.Row) -> Proposal:
+    return Proposal(rnd["revision"], rnd["status"] == "held", db.coffees(week, "proposed", c),
+                    rnd["shortfall"].split(",") if rnd["shortfall"] else [])
+
+
+def propose(db: DB, cfg: Config, week: date, reroll: bool = False, revision: int | None = None) -> Proposal:
+    """Show the saved proposal, creating it on first preview. Only a reroll replaces it."""
+    with db.tx() as c:
+        c.execute("BEGIN")  # Read the revision and its coffees from the same snapshot.
+        calendar = _pairing_weeks(db, cfg, week, c)
+        existing = db.round(week, c)
+        if existing and existing["status"] == "sent":
+            raise RoundError(f"The round for {week} was already sent.")
+        old = []
+        seed = 0
+        if existing:
+            _check_revision(existing, revision)
+            previous = _proposal(db, c, week, existing)
+            if not reroll:
+                return previous
+            seed = existing["seed"] + 1
+            old = previous.coffees
+
+    week_input = build_week(db, week, calendar, cfg.now(), frozenset(pair_key(c["a"], c["b"]) for c in old))
     result = match_week(week_input, seed=seed)
 
-    with db.tx() as c:
-        c.execute("DELETE FROM coffees WHERE week = ? AND status = 'proposed'", (week.isoformat(),))
+    w = week.isoformat()
+    with db.tx(immediate=True) as c:
+        _pairing_weeks(db, cfg, week, c)
+        current = db.round(week, c)
+        if current and current["status"] == "sent":
+            raise RoundError(f"The round for {week} was sent while matching.")
+        if current and not reroll:
+            return _proposal(db, c, week, current)
+        if _revision(current) != _revision(existing):
+            raise RoundError(f"The round for {week} changed while matching. Try again.")
+        c.execute("DELETE FROM coffees WHERE week = ? AND status = 'proposed'", (w,))
         c.executemany(
             "INSERT INTO coffees (week, a, b, start, status) VALUES (?, ?, ?, ?, 'proposed')",
-            [(week.isoformat(), m.a, m.b, m.start.isoformat()) for m in result.matches],
+            [(w, m.a, m.b, m.start.isoformat()) for m in result.matches],
         )
-        c.execute(
+        rnd = c.execute(
             """INSERT INTO rounds (week, status, seed, shortfall) VALUES (?, 'proposed', ?, ?)
-               ON CONFLICT (week) DO UPDATE SET status = 'proposed', seed = excluded.seed,
-                 shortfall = excluded.shortfall""",
-            (week.isoformat(), seed, ",".join(sorted(result.shortfall))),
-        )
-    return db.coffees(week, "proposed")
+               ON CONFLICT (week) DO UPDATE SET seed = excluded.seed, shortfall = excluded.shortfall,
+                 revision = rounds.revision + 1
+               RETURNING *""",
+            (w, seed, ",".join(sorted(result.shortfall))),
+        ).fetchone()
+        return _proposal(db, c, week, rnd)
 
 
-def send(db: DB, week: date) -> tuple[list, list[str]]:
-    """Book the proposal and update priorities. Returns (booked coffees, ids who missed out)."""
-    rnd = db.round(week)
-    if not rnd or rnd["status"] == "sent":
-        raise ValueError(f"no unsent round for {week}")
-    missed = [s for s in rnd["shortfall"].split(",") if s]
-    got_all = {pid for c in db.coffees(week, "proposed") for pid in (c["a"], c["b"])} - set(missed)
-    with db.tx() as c:
-        c.execute("UPDATE coffees SET status = 'booked' WHERE week = ? AND status = 'proposed'", (week.isoformat(),))
-        c.execute("UPDATE rounds SET status = 'sent' WHERE week = ?", (week.isoformat(),))
+def hold(db: DB, cfg: Config, week: date, revision: int | None = None) -> None:
+    with db.tx(immediate=True) as c:
+        _pairing_weeks(db, cfg, week, c)
+        _unsent_round(db, c, week, ("proposed",), revision)
+        c.execute("UPDATE rounds SET status = 'held' WHERE week = ?", (week.isoformat(),))
+
+
+def send(db: DB, cfg: Config, week: date, revision: int | None = None,
+         include_held: bool = True) -> tuple[list[sqlite3.Row], list[str]]:
+    """Book the proposal and update priorities once. Returns booked coffees and ids who missed out.
+
+    The scheduled send passes include_held=False so a held round is left alone.
+    """
+    w = week.isoformat()
+    with db.tx(immediate=True) as c:
+        _pairing_weeks(db, cfg, week, c)
+        rnd = _unsent_round(db, c, week, ("proposed", "held") if include_held else ("proposed",), revision)
+        proposed = db.coffees(week, "proposed", c)
+        now = cfg.now()
+        if any(datetime.fromisoformat(p["start"]) <= now for p in proposed):
+            raise RoundError(f"Some proposed slots for {week} have passed. "
+                             "Run `/coffee admin reroll` for a fresh proposal.")
+        missed = [s for s in rnd["shortfall"].split(",") if s]
+        got_all = {pid for p in proposed for pid in (p["a"], p["b"])} - set(missed)
+        c.execute("UPDATE coffees SET status = 'booked' WHERE week = ? AND status = 'proposed'", (w,))
+        c.execute("UPDATE rounds SET status = 'sent' WHERE week = ?", (w,))
         c.executemany("UPDATE people SET priority = priority + 1 WHERE slack_id = ?", [(p,) for p in missed])
         c.executemany("UPDATE people SET priority = 0 WHERE slack_id = ?", [(p,) for p in got_all])
-    return db.coffees(week, "booked"), missed
+        return db.coffees(week, "booked", c), missed
 
 
 def reschedule_options(db: DB, coffee_id: int, now: datetime, limit: int = 3) -> list[datetime]:
