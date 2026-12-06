@@ -74,8 +74,10 @@ def preview_blocks(week: date, p: Proposal) -> list[dict]:
     lines = [f"• <@{c['a']}> × <@{c['b']}>: {fmt_slot(datetime.fromisoformat(c['start']))}" for c in p.coffees]
     when = "held: use *Send now* when ready" if p.held else "sends at 12:00 unless held"
     text = f"*Proposed coffees for the {fmt_week(week)}* ({when})\n" + ("\n".join(lines) or "_No pairs._")
-    if p.missed:
-        text += "\n\n*No match:* " + ", ".join(f"<@{m}>" for m in p.missed)
+    outcome = run.outcomes(p.coffees, p.missed)
+    for label, kind in (("\n\n*No match:* ", "none"), ("\n*Fewer than due:* ", "short")):
+        if ids := sorted(pid for pid, o in outcome.items() if o == kind):
+            text += label + ", ".join(f"<@{m}>" for m in ids)
     w = f"{week.isoformat()}|{p.revision}"
     return [
         section(text),
@@ -138,15 +140,16 @@ def post_preview(client: WebClient, db: DB, cfg: Config, week: date, reroll: boo
 def deliver(client: WebClient, db: DB, cfg: Config, week: date, revision: int | None = None,
             include_held: bool = True) -> str:
     """Book the week's proposal and message everyone. Returns a summary for admins."""
-    booked, missed = run.send(db, cfg, week, revision, include_held=include_held)
+    booked = run.send(db, cfg, week, revision, include_held=include_held)
     for c in booked:
         channel = client.conversations_open(users=f"{c['a']},{c['b']}")["channel"]["id"]
         msg = client.chat_postMessage(channel=channel, text="You've got a coffee ☕", blocks=match_blocks(c))
         db.update_coffee(c["id"], channel=channel, ts=msg["ts"])
-    for pid in missed:
+    for pid in db.unnotified(week):
         client.chat_postMessage(channel=pid, text=(
             f"No coffee match for the {fmt_week(week)}, sorry! You'll get first pick next week. "
             "More free slots make a match likelier."))
+        db.mark_notified(week, pid)
     return f"Sent {len(booked)} coffees for the {fmt_week(week)}."
 
 

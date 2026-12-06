@@ -20,6 +20,10 @@ class FakeClient:
         return lambda **kw: self._record(name, **kw)
 
 
+def posts(client):
+    return [kw for name, kw in client.calls if name == "chat_postMessage"]
+
+
 def test_deliver_posts_group_dms_and_no_match(db):
     for s in "abc":
         add(db, s)
@@ -51,8 +55,9 @@ def test_match_and_preview_blocks():
     text = match_blocks(coffee)[0]["text"]["text"]
     assert "Thu 10 Dec, 10:30–11:00" in text
     assert "Cancelled" in match_blocks({**coffee, "status": "cancelled"})[0]["text"]["text"]
-    blocks = preview_blocks(W1, Proposal(3, False, [coffee], ["C"]))
+    blocks = preview_blocks(W1, Proposal(3, False, [coffee], ["A", "C"]))
     assert "*No match:* <@C>" in blocks[0]["text"]["text"]
+    assert "*Fewer than due:* <@A>" in blocks[0]["text"]["text"]
     assert blocks[1]["elements"][0]["value"] == "2026-12-07|3"
 
 
@@ -62,3 +67,12 @@ def test_handlers_register(db):
     from coffee.slack_app import register
 
     register(App(token="xoxb-test", token_verification_enabled=False), db, config())
+
+
+def test_partial_shortfall_gets_no_no_match_dm(db):
+    add(db, "a", freq="twice_weekly")
+    add(db, "b")
+    run.propose(db, config(), W1)
+    client = FakeClient()
+    deliver(client, db, config(), W1)
+    assert [p for p in posts(client) if "No coffee match" in p["text"]] == []

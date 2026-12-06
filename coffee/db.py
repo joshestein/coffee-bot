@@ -40,6 +40,15 @@ CREATE TABLE IF NOT EXISTS rounds (
     shortfall TEXT NOT NULL DEFAULT '',  -- comma-separated ids who missed out
     revision INTEGER NOT NULL DEFAULT 1  -- +1 on every (re)proposal; admin buttons carry it
 );
+-- Per-person result of a sent round: whether they got all ('full'), some ('short')
+-- or none ('none') of what they were due. Priority is derived from it (run.priorities).
+CREATE TABLE IF NOT EXISTS round_people (
+    week TEXT NOT NULL,
+    slack_id TEXT NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('full', 'short', 'none')),
+    notified INTEGER NOT NULL DEFAULT 0, -- 'none' only: the "no match" DM went out
+    PRIMARY KEY (week, slack_id)
+);
 CREATE TABLE IF NOT EXISTS coffees (
     id INTEGER PRIMARY KEY,
     week TEXT NOT NULL,
@@ -147,6 +156,24 @@ class DB:
     def round(self, week: date, c: sqlite3.Connection | None = None) -> sqlite3.Row | None:
         with self._use(c) as c:
             return c.execute("SELECT * FROM rounds WHERE week = ?", (week.isoformat(),)).fetchone()
+
+    def unnotified(self, week: date) -> list[str]:
+        """People with no coffee in the sent round who haven't had the "no match" DM."""
+        with self.tx() as c:
+            return [r[0] for r in c.execute(
+                "SELECT slack_id FROM round_people WHERE week = ? AND outcome = 'none' AND notified = 0",
+                (week.isoformat(),))]
+
+    def outcomes(self, before: date) -> list[sqlite3.Row]:
+        """round_people rows for rounds before `before`, newest first."""
+        with self.tx() as c:
+            return c.execute("SELECT * FROM round_people WHERE week < ? ORDER BY week DESC",
+                             (before.isoformat(),)).fetchall()
+
+    def mark_notified(self, week: date, slack_id: str) -> None:
+        with self.tx() as c:
+            c.execute("UPDATE round_people SET notified = 1 WHERE week = ? AND slack_id = ?",
+                      (week.isoformat(), slack_id))
 
     def coffee(self, coffee_id: int) -> sqlite3.Row | None:
         with self.tx() as c:

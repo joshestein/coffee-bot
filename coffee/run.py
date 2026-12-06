@@ -42,6 +42,32 @@ def skip(db: DB, week: date) -> None:
         c.execute("INSERT OR IGNORE INTO skip_weeks VALUES (?)", (week.isoformat(),))
 
 
+def outcomes(coffees, missed) -> dict[str, str]:
+    """Per person in a round: 'full' (got all they were due), 'short' (some) or 'none'."""
+    matched = {pid for c in coffees for pid in (c["a"], c["b"])}
+    return {pid: "full" for pid in matched} | {pid: "short" if pid in matched else "none" for pid in missed}
+
+
+def priorities(db: DB, week: date) -> dict[str, int]:
+    """Priority before `week` (CONTEXT.md): sent rounds in a row, newest first, where someone missed out.
+
+    Rounds they weren't due in have no row, and a 'full' round with a cancelled coffee is
+    skipped too, so neither raises nor resets it.
+    """
+    cancelled = {(c["week"], pid) for c in db.coffees(status="cancelled") for pid in (c["a"], c["b"])}
+    out: dict[str, int] = {}
+    done: set[str] = set()
+    for r in db.outcomes(week):
+        pid = r["slack_id"]
+        if pid in done or (r["outcome"] == "full" and (r["week"], pid) in cancelled):
+            continue
+        if r["outcome"] == "full":
+            done.add(pid)
+        else:
+            out[pid] = out.get(pid, 0) + 1
+    return out
+
+
 def build_week(db: DB, week: date, all_weeks: list[date], now: datetime, reroll_pairs=frozenset()) -> WeekInput:
     """Everything the matcher needs for `week`, from the DB."""
     booked = db.coffees(status="booked")
@@ -59,6 +85,7 @@ def build_week(db: DB, week: date, all_weeks: list[date], now: datetime, reroll_
     for key in reroll_pairs:
         met[key] = 0  # last proposal's pairs count as repeats from 0 weeks ago
 
+    priority = priorities(db, week)
     people, forbidden = [], set()
     for p in db.people():
         if p["rm_id"]:
@@ -69,7 +96,7 @@ def build_week(db: DB, week: date, all_weeks: list[date], now: datetime, reroll_
         free = frozenset(s for s in week_slots(week, pattern, away) if s > now)
         since = weeks_between(last[p["slack_id"]], week, all_weeks) if p["slack_id"] in last else None
         due = coffees_due(p["frequency"], since)
-        people.append(Person(p["slack_id"], p["role"], due, free, p["priority"]))
+        people.append(Person(p["slack_id"], p["role"], due, free, priority.get(p["slack_id"], 0)))
     return WeekInput(people, forbidden, met)
 
 
@@ -152,8 +179,8 @@ def hold(db: DB, cfg: Config, week: date, revision: int | None = None) -> None:
 
 
 def send(db: DB, cfg: Config, week: date, revision: int | None = None,
-         include_held: bool = True) -> tuple[list[sqlite3.Row], list[str]]:
-    """Book the proposal and update priorities once. Returns booked coffees and ids who missed out.
+         include_held: bool = True) -> list[sqlite3.Row]:
+    """Book the proposal and record who missed out, once. Returns the booked coffees.
 
     The scheduled send passes include_held=False so a held round is left alone.
     """
@@ -167,12 +194,11 @@ def send(db: DB, cfg: Config, week: date, revision: int | None = None,
             raise RoundError(f"Some proposed slots for {week} have passed. "
                              "Run `/coffee admin reroll` for a fresh proposal.")
         missed = [s for s in rnd["shortfall"].split(",") if s]
-        got_all = {pid for p in proposed for pid in (p["a"], p["b"])} - set(missed)
+        c.executemany("INSERT OR REPLACE INTO round_people (week, slack_id, outcome) VALUES (?, ?, ?)",
+                      [(w, pid, o) for pid, o in outcomes(proposed, missed).items()])
         c.execute("UPDATE coffees SET status = 'booked' WHERE week = ? AND status = 'proposed'", (w,))
         c.execute("UPDATE rounds SET status = 'sent' WHERE week = ?", (w,))
-        c.executemany("UPDATE people SET priority = priority + 1 WHERE slack_id = ?", [(p,) for p in missed])
-        c.executemany("UPDATE people SET priority = 0 WHERE slack_id = ?", [(p,) for p in got_all])
-        return db.coffees(week, "booked", c), missed
+        return db.coffees(week, "booked", c)
 
 
 def reschedule_options(db: DB, coffee_id: int, now: datetime, limit: int = 3) -> list[datetime]:

@@ -10,7 +10,7 @@ from coffee.db import DB
 from coffee.schedule import SLOTS_PER_DAY, TZ, WEEKDAYS, pairing_weeks
 
 WEEKS = pairing_weeks(date(2026, 12, 7), date(2027, 2, 8), {date(2026, 12, 21), date(2026, 12, 28)})
-W1, W2 = WEEKS[:2]
+W1, W2, W3 = WEEKS[:3]
 FRI = datetime(2026, 12, 4, 10, 0, tzinfo=TZ)
 ALL = set(product(WEEKDAYS, range(SLOTS_PER_DAY)))
 
@@ -40,7 +40,7 @@ def test_propose_and_send(db):
         add(db, s)
     p = run.propose(db, config(), W1)
     assert len(p.coffees) == 2 and p.missed == []
-    assert len(run.send(db, config(), W1)[0]) == 2
+    assert len(run.send(db, config(), W1)) == 2
     assert db.round(W1)["status"] == "sent"
     with pytest.raises(RoundError):
         run.propose(db, config(), W1)
@@ -67,11 +67,11 @@ def test_missed_out_raises_priority_and_resets(db):
         add(db, s)
     (missed,) = run.propose(db, config(), W1).missed
     run.send(db, config(), W1)
-    assert db.person(missed)["priority"] == 1
+    assert run.priorities(db, W2) == {missed: 1}
     # Next week the person who missed out is matched first, and their priority resets.
     run.propose(db, config(FRI + timedelta(days=7)), W2)
     run.send(db, config(FRI + timedelta(days=7)), W2)
-    assert db.person(missed)["priority"] == 0
+    assert run.priorities(db, W3).get(missed, 0) == 0
 
 
 def test_history_avoids_repeats(db):
@@ -114,7 +114,7 @@ def test_reschedule_options(db):
     add(db, "a", pattern={(0, 0), (1, 0), (1, 1), (2, 0)})
     add(db, "b", pattern={(0, 0), (1, 0), (1, 1), (2, 0)})
     run.propose(db, config(), W1)
-    (c,) = run.send(db, config(), W1)[0]
+    (c,) = run.send(db, config(), W1)
     options = run.reschedule_options(db, c["id"], FRI)
     assert datetime.fromisoformat(c["start"]) not in options
     assert len(options) == 3
@@ -124,7 +124,7 @@ def test_reminders(db):
     add(db, "a", pattern={(0, 0)})
     add(db, "b", pattern={(0, 0)})
     run.propose(db, config(), W1)
-    (c,) = run.send(db, config(), W1)[0]
+    (c,) = run.send(db, config(), W1)
     start = datetime.fromisoformat(c["start"])
     assert run.coffees_to_remind(db, start - timedelta(minutes=30)) == []
     assert [r["id"] for r in run.coffees_to_remind(db, start - timedelta(minutes=10))] == [c["id"]]
@@ -142,7 +142,7 @@ def test_stale_revision_rejected(db):
                   lambda: run.propose(db, config(), W1, reroll=True, revision=first.revision)):
         with pytest.raises(RoundError, match="out of date"):
             stale()
-    assert pairs(run.send(db, config(), W1, latest.revision)[0]) == pairs(latest.coffees)
+    assert pairs(run.send(db, config(), W1, latest.revision)) == pairs(latest.coffees)
 
 
 def test_round_sent_while_matching(db, monkeypatch):
@@ -186,6 +186,33 @@ def test_send_rejects_passed_slots(db):
         run.send(db, config(datetime(2026, 12, 7, 12, 0, tzinfo=TZ)), W1)
 
 
+def test_cancel_is_neutral_for_priority(db):
+    for s in "abc":
+        add(db, s)
+    (missed,) = run.propose(db, config(), W1).missed
+    run.send(db, config(), W1)
+    fri2 = FRI + timedelta(days=7)
+    run.propose(db, config(fri2), W2)
+    booked = run.send(db, config(fri2), W2)
+    assert run.priorities(db, W3).get(missed, 0) == 0
+    # Cancelled after the next round already ran (a Friday-afternoon coffee): still neutral.
+    run.propose(db, config(fri2), W3)
+    run.send(db, config(fri2), W3)
+    (theirs,) = [c for c in booked if missed in (c["a"], c["b"])]
+    db.update_coffee(theirs["id"], status="cancelled")
+    assert run.priorities(db, W3)[missed] == 1  # their turn isn't lost
+
+
+def test_partial_shortfall(db):
+    add(db, "a", freq="twice_weekly")
+    add(db, "b")
+    p = run.propose(db, config(), W1)
+    assert p.missed == ["a"] and len(p.coffees) == 1
+    run.send(db, config(), W1)
+    assert run.priorities(db, W2) == {"a": 1}
+    assert db.unnotified(W1) == []  # a got a coffee, so no "no match" DM
+
+
 def test_preview_reuses_saved_proposal(db, monkeypatch):
     for sid in "abc":
         add(db, sid)
@@ -194,7 +221,7 @@ def test_preview_reuses_saved_proposal(db, monkeypatch):
     run.hold(db, cfg, W1)
     monkeypatch.setattr(run, "match_week", lambda *a, **kw: pytest.fail("preview reran the matcher"))
     assert run.propose(db, cfg, W1) == original._replace(held=True)
-    assert len(run.send(db, cfg, W1, original.revision)[0]) == 1
+    assert len(run.send(db, cfg, W1, original.revision)) == 1
 
 
 def test_skipped_week_rejects_saved_preview_controls(db):
