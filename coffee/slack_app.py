@@ -138,7 +138,9 @@ def post_preview(client: WebClient, db: DB, cfg: Config, week: date, reroll: boo
         client.chat_postMessage(channel=admin, text="Coffee preview", blocks=preview_blocks(week, p))
 
 
-# Slack errors worth retrying next minute. Anything else (e.g. a deactivated user) won't clear.
+UNREACHABLE_PARTICIPANT = {"user_not_found", "user_disabled"}
+
+# Retryable API failures for reminders and no-match DMs.
 RETRYABLE = {"ratelimited", "internal_error", "fatal_error", "service_unavailable", "request_timeout"}
 
 
@@ -166,7 +168,7 @@ def notify(client: WebClient, db: DB, cfg: Config, week: date) -> None:
             msg = client.chat_postMessage(channel=channel, text="You've got a coffee ☕", blocks=match_blocks(c))
         except (SlackApiError, OSError, IncompleteRead) as e:
             log.warning("match message for coffee %s failed: %s", c.id, e)
-            if not _retry_delivery(e):
+            if isinstance(e, SlackApiError) and e.response.get("error") in UNREACHABLE_PARTICIPANT:
                 run.cancel(db, c.id)
             continue
         db.update_coffee(c.id, channel=channel, ts=msg["ts"])

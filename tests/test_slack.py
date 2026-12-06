@@ -98,13 +98,14 @@ def test_failed_messages_are_retried_once(db):
     assert len(posts(retry)) == 2  # nothing twice
 
 
-def test_permanent_failure_cancels_instead_of_retrying(db):
+@pytest.mark.parametrize("error", ["user_not_found", "user_disabled"])
+def test_unreachable_participant_cancels_coffee(db, error):
     for s in "ab":
         add(db, s)
     run.propose(db, config(), W1)
     c = config()
     run.send(db, c, W1)
-    notify(FakeClient(fail_posts=1, error="user_not_found"), db, c, W1)
+    notify(FakeClient(fail_posts=1, error=error), db, c, W1)
     assert db.coffees(W1, "booked") == [] and len(db.coffees(W1, "cancelled")) == 1
 
 
@@ -144,12 +145,13 @@ def test_secret_key_required(monkeypatch):
         Config.from_env()
 
 
-def test_scheduled_delivery_retries_on_the_next_tick(db):
+@pytest.mark.parametrize("error", ["ratelimited", "missing_scope", "unrecognized_slack_error"])
+def test_scheduled_delivery_retries_on_the_next_tick(db, error):
     for sid in "ab":
         add(db, sid)
     cfg = config(FRI + timedelta(hours=2))
     run.propose(db, cfg, W1)
-    client = FakeClient(fail_posts=1)
+    client = FakeClient(fail_posts=1, error=error)
 
     tick(client, db, cfg)
     assert db.round(W1)["status"] == "sent"
@@ -157,6 +159,20 @@ def test_scheduled_delivery_retries_on_the_next_tick(db):
     tick(client, db, cfg)
     assert len(posts(client)) == 1
     assert db.coffees(W1, "booked")[0].ts
+
+
+def test_unannounced_coffee_expires_at_its_start(db):
+    for sid in "ab":
+        add(db, sid, pattern={(0, 0)})
+    run.propose(db, config(), W1)
+    (coffee,) = run.send(db, config(), W1)
+    client = FakeClient(fail_posts=1, error="missing_scope")
+
+    tick(client, db, config(coffee.start - timedelta(minutes=1)))
+    assert db.coffee(coffee.id).status == "booked"
+    tick(client, db, config(coffee.start))
+    assert db.coffee(coffee.id).status == "cancelled"
+    assert posts(client) == []
 
 
 @pytest.mark.parametrize("error, retried", [("channel_not_found", False), ("ratelimited", True), (TimeoutError(), True)])
