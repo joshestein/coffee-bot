@@ -39,6 +39,10 @@
     -webkit-font-smoothing: antialiased;
   }
   main { max-width: 720px; margin: 0 auto; padding: 40px 16px 64px; }
+  .brand { display: flex; gap: 8px; align-items: center; margin-bottom: 20px;
+    font: 600 15px/1.4 Manrope, system-ui, sans-serif; }
+  .brand-mark { width: 24px; height: 28px; background: var(--primary-strong);
+    mask: url('/static/poi-mark.svg') center / contain no-repeat; }
   h1, h2, button, .times, .days, .summary, .chip, .status, input {
     font-family: Manrope, system-ui, sans-serif;
   }
@@ -77,10 +81,12 @@
   .summary { margin-top: 12px; font-size: 14px; color: var(--muted); }
 
   .away-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
-  input[type=date] {
-    font-size: 15px; padding: 7px 10px; border-radius: 6px; border: 1.5px solid var(--line);
-    background: var(--surface); color: var(--text); color-scheme: light dark;
+  .away-row input, .away-row button {
+    height: 42px; border-radius: 8px; border: 1px solid var(--muted);
+    background: var(--surface); color: var(--text); font-size: 15px;
   }
+  .away-row input { padding: 0 12px; color-scheme: light dark; }
+  .away-row button:hover { border-color: var(--text); background: var(--sand); }
   .chips { margin: 8px 0 0; padding: 0; list-style: none; }
   .chip { display: flex; align-items: center; justify-content: space-between; max-width: 240px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
   .chip button { border: 0; padding: 0 4px; font-size: 18px; line-height: 1; color: var(--muted); }
@@ -95,6 +101,7 @@
 </head>
 <body>
 <main>
+  <div class="brand"><span class="brand-mark" role="img" aria-label="Principles of Intelligence"></span>Coffee Bot</div>
   <div id="expired" hidden>
     <h1>Link expired</h1>
     <p class="lede">Type <b>/coffee</b> in Slack for a new one.</p>
