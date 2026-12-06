@@ -128,7 +128,7 @@ def test_tick_catches_up_after_downtime(db, held):
         run.propose(db, config(), W1)
         run.hold(db, config(), W1)
     tick(FakeClient(), db, config(after_noon))
-    assert db.round(W1)["status"] == ("held" if held else "sent")
+    assert db.round(W1)["status"] == ("held" if held else "proposed")
 
 
 def test_tick_waits_for_friday(db):
@@ -151,6 +151,7 @@ def test_scheduled_delivery_retries_on_the_next_tick(db, error):
         add(db, sid)
     cfg = config(FRI + timedelta(hours=2))
     run.propose(db, cfg, W1)
+    run.send(db, cfg, W1)
     client = FakeClient(fail_posts=1, error=error)
 
     tick(client, db, cfg)
@@ -241,3 +242,17 @@ def test_delivery_timeout_leaves_message_pending_and_reminders_run(db, monkeypat
     tick(retry, db, config(now + timedelta(minutes=1)))
     assert len(posts(retry)) == 1
     assert db.coffee(match.id).ts and db.unnotified(W1) == []
+
+
+def test_failed_preview_waits_for_explicit_send(db):
+    for sid in "ab":
+        add(db, sid)
+    tick(FakeClient(fail_posts=1), db, config(FRI))
+    cfg = config(FRI + timedelta(days=1))
+    client = FakeClient()
+    tick(client, db, cfg)
+    assert posts(client) == []
+    assert db.round(W1)["status"] == "proposed"
+    deliver(db, cfg, W1)
+    tick(client, db, cfg)
+    assert db.coffees(W1, "booked")[0].ts

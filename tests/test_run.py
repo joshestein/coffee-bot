@@ -175,7 +175,7 @@ def test_round_sent_while_matching(db, monkeypatch):
     real = run.match_week
 
     def send_meanwhile(*args, **kw):
-        run.send(db, config(), W1)  # e.g. the noon send lands mid-reroll
+        run.send(db, config(), W1)  # e.g. another admin sends mid-reroll
         return real(*args, **kw)
 
     monkeypatch.setattr(run, "match_week", send_meanwhile)
@@ -194,8 +194,6 @@ def test_hold(db):
     with pytest.raises(RoundError):  # already held
         run.hold(db, config(), W1)
     assert run.propose(db, config(), W1, reroll=True).held  # re-roll keeps it held
-    with pytest.raises(RoundError):  # the scheduled send skips held rounds
-        run.send(db, config(), W1, include_held=False)
     run.send(db, config(), W1)
     with pytest.raises(RoundError):  # can't hold a sent round
         run.hold(db, config(), W1)

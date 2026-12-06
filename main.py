@@ -24,7 +24,7 @@ def main() -> None:
     app = App(token=cfg.slack_bot_token)
     register(app, db, cfg)
 
-    # tick does the Friday preview and send, messages and reminders, and catches up at startup.
+    # tick does the Friday preview, queued messages and reminders, and catches up at startup.
     sched = BackgroundScheduler(timezone=TZ)
     sched.add_job(tick, "interval", minutes=1, args=(app.client, db, cfg), next_run_time=datetime.now(TZ))
     sched.add_job(backup, "cron", hour=3, minute=17, args=(cfg.db_path,))

@@ -16,7 +16,7 @@ from coffee.config import Config
 from coffee.db import DB, Coffee
 from coffee.roster import add_person
 from coffee.run import Proposal, RoundError
-from coffee.schedule import FREQUENCIES, monday_of, preview_at, send_at, week_for_run
+from coffee.schedule import FREQUENCIES, monday_of, preview_at, week_for_run
 from coffee.tokens import availability_url
 
 log = logging.getLogger(__name__)
@@ -78,7 +78,7 @@ def match_blocks(coffee: Coffee) -> list[dict]:
 
 def preview_blocks(week: date, p: Proposal) -> list[dict]:
     lines = [f"• <@{c.a}> × <@{c.b}>: {fmt_slot(c.start)}" for c in p.coffees]
-    when = "held: use *Send now* when ready" if p.held else "sends at 12:00 unless held"
+    when = "held: use *Send now* when ready" if p.held else "waiting for an admin to send"
     text = f"*Proposed coffees for the {fmt_week(week)}* ({when})\n" + ("\n".join(lines) or "_No pairs._")
     outcome = run.outcomes(p.coffees, p.missed)
     for label, kind in (("\n\n*No match:* ", "none"), ("\n*Fewer than due:* ", "short")):
@@ -92,7 +92,6 @@ def preview_blocks(week: date, p: Proposal) -> list[dict]:
             "elements": [
                 button("Send now", "admin_send", w, style="primary"),
                 button("Re-roll", "admin_reroll", w),
-                button("Hold", "admin_hold", w, style="danger"),
             ],
         },
     ]
@@ -230,19 +229,13 @@ def deliver(db: DB, cfg: Config, week: date, revision: int | None = None) -> str
 
 
 def tick(client: WebClient, db: DB, cfg: Config) -> None:
-    """The one scheduled job. Runs every minute, and once at startup, so work missed while the
-    bot was down still happens: Friday preview from 10:00, send from 12:00, match messages
-    (and their retries), then reminders."""
+    """Catch up Friday previews, deliver admin-approved rounds and post reminders."""
     now = cfg.now()
     weeks = run.weeks(cfg, db)
     if week := week_for_run(now.date(), weeks):
         try:
-            rnd = db.round(week)
-            if not rnd and now >= preview_at(week):
+            if now >= preview_at(week) and not db.round(week):
                 post_preview(client, db, cfg, week)
-                rnd = db.round(week)
-            if rnd and rnd["status"] == "proposed" and now >= send_at(week):
-                run.send(db, cfg, week, include_held=False)
         except Exception:  # e.g. MatchingFailed: log it, and still send messages and reminders below
             log.exception("scheduled run for %s failed", week)
     for w in weeks:

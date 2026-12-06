@@ -80,11 +80,6 @@ def preview_at(week: date) -> datetime:
     return datetime.combine(week - timedelta(days=3), time(10), tzinfo=TZ)
 
 
-def send_at(week: date) -> datetime:
-    """When `week` sends unless held: the Friday before, 12:00."""
-    return datetime.combine(week - timedelta(days=3), time(12), tzinfo=TZ)
-
-
 def week_for_run(today: date, weeks: list[date]) -> date | None:
     """The pairing week a run on `today` should book, or None.
 

@@ -28,8 +28,8 @@ offers to cancel that coffee.
 - Pairing weeks: Dec 14, then Jan 4 – Feb 8. The break weeks (Dec 21,
   Dec 28) are skipped.
 - Each run books the following week:
-  - **Fri 10:00:** admins get a preview with Send / Re-roll / Hold.
-  - **Fri 12:00:** it sends automatically unless held.
+  - **Fri 10:00:** admins get a preview with Send / Re-roll.
+  - An admin sends the reviewed round with **Send now** or `/coffee admin send`. If the preview DM is missing, `/coffee admin preview` shows the saved proposal.
 
 Hard rules:
 - nobody gets more coffees than they're due

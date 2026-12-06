@@ -15,5 +15,8 @@ Slack bot that pairs PIBBSS fellows and RMs for 30-min coffees. See
 
 Tests: `uv run pytest`. Deploying: [docs/deploy.md](docs/deploy.md).
 
-Try a round without waiting for Friday: `/coffee admin preview 2026-12-14`,
+Admins receive a preview Friday at 10:00 SAST. Select **Send now** to book the round.
+If the DM is missing, run `/coffee admin preview` to get the saved preview.
+
+To try a round against a test database before Friday, run `/coffee admin preview 2026-12-14`,
 then **Send now**.

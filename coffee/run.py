@@ -205,7 +205,7 @@ def hold(db: DB, cfg: Config, week: date, revision: int | None = None) -> None:
         c.execute("UPDATE rounds SET status = 'held' WHERE week = ?", (week.isoformat(),))
 
 
-def send(db: DB, cfg: Config, week: date, revision: int | None = None, include_held: bool = True) -> list[Coffee]:
+def send(db: DB, cfg: Config, week: date, revision: int | None = None) -> list[Coffee]:
     """Book the proposal and record who missed out, once. Returns the booked coffees.
 
     Keep valid previewed coffees in time order, up to each person's current frequency.
@@ -214,7 +214,7 @@ def send(db: DB, cfg: Config, week: date, revision: int | None = None, include_h
     w = week.isoformat()
     with db.tx(immediate=True) as c:
         calendar = _require_pairing_week(db, cfg, week, c)
-        _unsent_round(db, c, week, ("proposed", "held") if include_held else ("proposed",), revision)
+        _unsent_round(db, c, week, ("proposed", "held"), revision)
         proposed = db.coffees(week, "proposed", c)
         now = cfg.now()
         if any(p.start <= now for p in proposed):
