@@ -4,6 +4,7 @@ import pytest
 from slack_sdk.errors import SlackApiError
 
 from coffee import run
+from coffee.config import Config
 from coffee.run import Proposal
 from coffee.schedule import TZ
 from coffee.slack_app import deliver, home_view, match_blocks, notify, preview_blocks, tick
@@ -125,6 +126,14 @@ def test_tick_waits_for_friday(db):
     add(db, "a")
     tick(FakeClient(), db, config(FRI - timedelta(minutes=1)))
     assert db.round(W1) is None
+
+
+def test_secret_key_required(monkeypatch):
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "x")
+    monkeypatch.setenv("SLACK_APP_TOKEN", "x")
+    monkeypatch.setenv("SECRET_KEY", "")
+    with pytest.raises(ValueError, match="SECRET_KEY"):
+        Config.from_env()
 
 
 def test_scheduled_delivery_retries_on_the_next_tick(db):
