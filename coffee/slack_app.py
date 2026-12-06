@@ -22,10 +22,10 @@ from coffee.tokens import availability_url
 log = logging.getLogger(__name__)
 
 FREQUENCY_LABELS = {
-    "twice_weekly": "2 per week",
-    "weekly": "Every week",
-    "biweekly": "Every 2 weeks",
-    "monthly": "Once a month",
+    "twice_weekly": "2 coffees per week",
+    "weekly": "1 coffee per week",
+    "biweekly": "1 coffee every 2 weeks",
+    "monthly": "1 coffee every 4 weeks",
 }
 assert set(FREQUENCY_LABELS) == set(FREQUENCIES)
 
