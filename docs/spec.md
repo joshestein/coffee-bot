@@ -66,7 +66,7 @@ repeats.
 ## Commands
 
 `/coffee` (link + Home tab), `/coffee pause|resume`,
-`/coffee admin preview|send|reroll|hold|add|skip`.
+`/coffee admin preview|send|reroll|add|skip`.
 
 ## Deploy
 

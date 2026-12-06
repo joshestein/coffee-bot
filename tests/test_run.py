@@ -160,7 +160,6 @@ def test_stale_revision_rejected(db):
     latest = run.propose(db, config(), W1, reroll=True)
     for stale in (
         lambda: run.send(db, config(), W1, first.revision),
-        lambda: run.hold(db, config(), W1, first.revision),
         lambda: run.propose(db, config(), W1, reroll=True, revision=first.revision),
     ):
         with pytest.raises(RoundError, match="out of date"):
@@ -184,19 +183,23 @@ def test_round_sent_while_matching(db, monkeypatch):
     assert len(db.coffees(W1, "booked")) == 2 and db.coffees(W1, "proposed") == []
 
 
-def test_hold(db):
-    for s in "ab":
-        add(db, s)
-    with pytest.raises(RoundError, match="Preview it first"):
-        run.hold(db, config(), W1)
-    run.propose(db, config(), W1)
-    run.hold(db, config(), W1)
-    with pytest.raises(RoundError):  # already held
-        run.hold(db, config(), W1)
-    assert run.propose(db, config(), W1, reroll=True).held  # re-roll keeps it held
-    run.send(db, config(), W1)
-    with pytest.raises(RoundError):  # can't hold a sent round
-        run.hold(db, config(), W1)
+def test_legacy_held_preview_can_be_sent(tmp_path):
+    import sqlite3
+
+    from coffee.db import DB
+
+    path = str(tmp_path / "legacy.db")
+    with sqlite3.connect(path) as c:
+        c.execute("""CREATE TABLE rounds (
+            week TEXT PRIMARY KEY, status TEXT CHECK (status IN ('proposed', 'held', 'sent')),
+            seed INTEGER, shortfall TEXT, revision INTEGER
+        )""")
+        c.execute("INSERT INTO rounds VALUES (?, 'held', 0, '', 3)", (W1.isoformat(),))
+    db = DB(path)
+    assert db.round(W1)["status"] == "proposed"
+    assert run.propose(db, config(), W1).revision == 3
+    run.send(db, config(), W1, revision=3)
+    assert db.round(W1)["status"] == "sent"
 
 
 def test_send_rejects_passed_slots(db):
@@ -276,9 +279,8 @@ def test_preview_reuses_saved_proposal(db, monkeypatch):
         add(db, sid)
     cfg = config()
     original = run.propose(db, cfg, W1)
-    run.hold(db, cfg, W1)
     monkeypatch.setattr(run, "match_week", lambda *a, **kw: pytest.fail("preview reran the matcher"))
-    assert run.propose(db, cfg, W1) == original._replace(held=True)
+    assert run.propose(db, cfg, W1) == original
     assert len(run.send(db, cfg, W1, original.revision)) == 1
 
 
@@ -288,7 +290,6 @@ def test_skipped_week_rejects_saved_preview_controls(db):
     run.skip(db, W1)
     for action in (
         lambda: run.send(db, cfg, W1, proposal.revision),
-        lambda: run.hold(db, cfg, W1, proposal.revision),
         lambda: run.propose(db, cfg, W1, reroll=True, revision=proposal.revision),
     ):
         with pytest.raises(RoundError, match="isn't a pairing week"):

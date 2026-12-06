@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS away (
 CREATE TABLE IF NOT EXISTS skip_weeks (week TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS rounds (
     week TEXT PRIMARY KEY,               -- Monday of the pairing week
-    status TEXT NOT NULL CHECK (status IN ('proposed', 'held', 'sent')),
+    status TEXT NOT NULL CHECK (status IN ('proposed', 'sent')),
     seed INTEGER NOT NULL,
     shortfall TEXT NOT NULL DEFAULT '',  -- comma-separated ids who missed out
     revision INTEGER NOT NULL DEFAULT 1  -- +1 on every (re)proposal; admin buttons carry it
@@ -108,6 +108,8 @@ class DB:
         with self.tx() as c:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(SCHEMA)
+            # Older installations could hold a preview to prevent automatic sending.
+            c.execute("UPDATE rounds SET status = 'proposed' WHERE status = 'held'")
 
     @contextmanager
     def _use(self, c: sqlite3.Connection | None) -> Iterator[sqlite3.Connection]:

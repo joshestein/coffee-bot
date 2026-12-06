@@ -69,7 +69,7 @@ def test_match_and_preview_blocks():
     text = match_blocks(coffee)[0]["text"]["text"]
     assert "Thu 10 Dec, 10:30–11:00" in text
     assert "Cancelled" in match_blocks(replace(coffee, status="cancelled"))[0]["text"]["text"]
-    blocks = preview_blocks(W1, Proposal(3, False, [coffee], ["A", "C"]))
+    blocks = preview_blocks(W1, Proposal(3, [coffee], ["A", "C"]))
     assert "*No match:* <@C>" in blocks[0]["text"]["text"]
     assert "*Fewer than due:* <@A>" in blocks[0]["text"]["text"]
     assert blocks[1]["elements"][0]["value"] == "2026-12-07|3"
@@ -119,16 +119,12 @@ def test_partial_shortfall_gets_no_no_match_dm(db):
     assert [p for p in posts(client) if "No coffee match" in p["text"]] == []
 
 
-@pytest.mark.parametrize("held", [False, True])
-def test_tick_catches_up_after_downtime(db, held):
+def test_tick_catches_up_after_downtime(db):
     for s in "ab":
         add(db, s)
     after_noon = FRI + timedelta(hours=2, minutes=5)  # bot was down 10:00-12:05
-    if held:
-        run.propose(db, config(), W1)
-        run.hold(db, config(), W1)
     tick(FakeClient(), db, config(after_noon))
-    assert db.round(W1)["status"] == ("held" if held else "proposed")
+    assert db.round(W1)["status"] == "proposed"
 
 
 def test_tick_waits_for_friday(db):

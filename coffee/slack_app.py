@@ -78,8 +78,7 @@ def match_blocks(coffee: Coffee) -> list[dict]:
 
 def preview_blocks(week: date, p: Proposal) -> list[dict]:
     lines = [f"• <@{c.a}> × <@{c.b}>: {fmt_slot(c.start)}" for c in p.coffees]
-    when = "held: use *Send now* when ready" if p.held else "waiting for an admin to send"
-    text = f"*Proposed coffees for the {fmt_week(week)}* ({when})\n" + ("\n".join(lines) or "_No pairs._")
+    text = f"*Proposed coffees for the {fmt_week(week)}* (waiting for an admin to send)\n" + ("\n".join(lines) or "_No pairs._")
     outcome = run.outcomes(p.coffees, p.missed)
     for label, kind in (("\n\n*No match:* ", "none"), ("\n*Fewer than due:* ", "short")):
         if ids := sorted(pid for pid, o in outcome.items() if o == kind):
@@ -249,7 +248,7 @@ def tick(client: WebClient, db: DB, cfg: Config) -> None:
 HELP = (
     "`/coffee`: get your availability link\n"
     "`/coffee pause` / `/coffee resume`\n"
-    "Admins: `/coffee admin preview|send|reroll|hold [YYYY-MM-DD]`, "
+    "Admins: `/coffee admin preview|send|reroll [YYYY-MM-DD]`, "
     "`/coffee admin skip YYYY-MM-DD`, `/coffee admin add <email> fellow|rm [rm_email]`, "
     "`/coffee admin announce`"
 )
@@ -300,7 +299,7 @@ def register(app: App, db: DB, cfg: Config) -> None:
 
     def admin_cmd(client, channel, args) -> str:
         sub = args[0] if args else "help"
-        if sub in ("preview", "send", "reroll", "hold"):
+        if sub in ("preview", "send", "reroll"):
             week = target_week(args[1] if len(args) > 1 else None)
             if sub == "preview":
                 post_preview(client, db, cfg, week)
@@ -308,9 +307,6 @@ def register(app: App, db: DB, cfg: Config) -> None:
             if sub == "reroll":
                 post_preview(client, db, cfg, week, reroll=True)
                 return f"Re-rolled the {fmt_week(week)}."
-            if sub == "hold":
-                run.hold(db, cfg, week)
-                return f"Held the {fmt_week(week)}. Use `/coffee admin send` to send it."
             return deliver(db, cfg, week)
         if sub == "skip" and len(args) == 2:
             week = parse_monday(args[1])
@@ -460,7 +456,7 @@ def register(app: App, db: DB, cfg: Config) -> None:
         p = run.propose(db, cfg, week, reroll=True, revision=revision)
         respond(replace_original=True, text="Coffee preview", blocks=preview_blocks(week, p))
 
-    @admin_button("admin_hold")
-    def admin_hold(client, respond, week, revision):
-        run.hold(db, cfg, week, revision)
-        respond(replace_original=False, text="Held. Use *Send now* or `/coffee admin send` when ready.")
+    @app.action("admin_hold")  # Buttons on previews posted before manual sending.
+    def legacy_hold(ack, respond):
+        ack()
+        respond(replace_original=False, text="Coffee rounds only send when an admin selects *Send now*.")

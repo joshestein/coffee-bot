@@ -20,7 +20,6 @@ class RoundError(ValueError):
 
 class Proposal(NamedTuple):
     revision: int
-    held: bool
     coffees: list[Coffee]
     missed: list[str]  # due more coffees than proposed (some may still have one)
 
@@ -111,24 +110,9 @@ def _check_revision(rnd: sqlite3.Row, revision: int | None) -> None:
         raise RoundError("That preview is out of date. Use the latest one.")
 
 
-def _unsent_round(
-    db: DB, c: sqlite3.Connection, week: date, statuses: tuple[str, ...], revision: int | None
-) -> sqlite3.Row:
-    """The round for `week`, if its status is one of `statuses` and it's at `revision` (if given)."""
-    rnd = db.round(week, c)
-    if not rnd or rnd["status"] not in statuses:
-        raise RoundError(
-            f"No {' or '.join(statuses)} round for {week}"
-            + (f" (it's {rnd['status']})." if rnd else ". Preview it first.")
-        )
-    _check_revision(rnd, revision)
-    return rnd
-
-
 def _proposal(db: DB, c: sqlite3.Connection, week: date, rnd: sqlite3.Row) -> Proposal:
     return Proposal(
         rnd["revision"],
-        rnd["status"] == "held",
         db.coffees(week, "proposed", c),
         rnd["shortfall"].split(",") if rnd["shortfall"] else [],
     )
@@ -198,13 +182,6 @@ def propose(db: DB, cfg: Config, week: date, reroll: bool = False, revision: int
     return _save_proposal(db, cfg, week, prepared, result, reroll)
 
 
-def hold(db: DB, cfg: Config, week: date, revision: int | None = None) -> None:
-    with db.tx(immediate=True) as c:
-        _require_pairing_week(db, cfg, week, c)
-        _unsent_round(db, c, week, ("proposed",), revision)
-        c.execute("UPDATE rounds SET status = 'held' WHERE week = ?", (week.isoformat(),))
-
-
 def send(db: DB, cfg: Config, week: date, revision: int | None = None) -> list[Coffee]:
     """Book the proposal and record who missed out, once. Returns the booked coffees.
 
@@ -214,7 +191,12 @@ def send(db: DB, cfg: Config, week: date, revision: int | None = None) -> list[C
     w = week.isoformat()
     with db.tx(immediate=True) as c:
         calendar = _require_pairing_week(db, cfg, week, c)
-        _unsent_round(db, c, week, ("proposed", "held"), revision)
+        rnd = db.round(week, c)
+        if not rnd:
+            raise RoundError(f"No preview for {week}. Preview it first.")
+        if rnd["status"] == "sent":
+            raise RoundError(f"The round for {week} was already sent.")
+        _check_revision(rnd, revision)
         proposed = db.coffees(week, "proposed", c)
         now = cfg.now()
         if any(p.start <= now for p in proposed):
