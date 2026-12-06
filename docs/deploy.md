@@ -1,88 +1,50 @@
-# Deploy
+# Deploy Coffee Bot
 
-The bot runs in Docker on the VPS, listening on `127.0.0.1:8001`. Caddy, installed
-on the host, serves `https://coffee.princint.ai` and proxies to it. Pushing to
-`main` runs CI, which deploys over SSH with `scripts/deploy.sh`.
+Push to `main` to deploy. Once the tests and Docker build pass, GitHub Actions
+updates the VPS checkout over SSH and runs `scripts/deploy.sh`. The script
+backs up SQLite, rebuilds the container, and waits for its health check.
 
-## 1. Slack app
+Check the public endpoint with `curl -fsS https://coffee.princint.ai/healthz`.
+Run `/coffee` in Slack to verify the workspace connection.
 
-1. Go to api.slack.com/apps, then **Create New App**, then **From a manifest**,
-   and paste [`slack-manifest.yaml`](../slack-manifest.yaml). Install it to the
-   workspace.
-2. Under **Basic Information**, go to **App-Level Tokens** and create a token
-   with the `connections:write` scope. This is `SLACK_APP_TOKEN`.
-3. Under **OAuth & Permissions**, copy the **Bot User OAuth Token**. This is
-   `SLACK_BOT_TOKEN`.
+## First-time setup
 
-## 2. DNS
+1. Create a Slack app from the [manifest](../slack-manifest.yaml) and install it
+   in the workspace. Copy the bot token from **OAuth & Permissions**. Under
+   **Basic Information**, create an app-level token with `connections:write`.
+2. On the VPS, clone the repository and copy `.env.example` to `.env`. Set
+   `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `BASE_URL=https://coffee.princint.ai`,
+   and the comma-separated member IDs in `ADMIN_SLACK_IDS`. Generate
+   `SECRET_KEY` with `openssl rand -hex 32`.
+3. Point the DNS A record for `coffee.princint.ai` at the VPS. Add this site
+   block to the host’s `/etc/caddy/Caddyfile` and run `sudo systemctl reload caddy`.
+   Access logs are discarded because availability URLs contain login tokens.
 
-Add an A record for `coffee.princint.ai` pointing at the VPS IP.
-
-## 3. Caddy (once per VPS, shared with breakout-scheduler)
-
-Install Caddy on the host
-([official apt repo](https://caddyserver.com/docs/install#debian-ubuntu-raspbian)),
-then move breakout-scheduler off its own Caddy container. Only one process can
-hold ports 80 and 443.
-
-1. In breakout-scheduler's checkout:
-   - Remove `caddy` from `COMPOSE_PROFILES` in `.env`.
-   - In `docker-compose.yml`, change `TRUSTED_PROXIES` to `172.30.0.1` (the Docker
-     bridge gateway, which is where host Caddy's requests now come from).
-   - Run `docker compose --profile caddy down` to stop its Caddy, then
-     `docker compose up -d`.
-2. Write `/etc/caddy/Caddyfile`:
-
-   ```
-   breakout.princint.ai {
-       reverse_proxy 127.0.0.1:8000 {
-           header_up CF-Connecting-IP {remote_host}
-       }
-   }
-
+   ```caddyfile
    coffee.princint.ai {
        reverse_proxy 127.0.0.1:8001
        log {
-           output discard  # URLs carry login tokens
+           output discard
        }
    }
    ```
 
-   Use breakout's real hostname in place of `breakout.princint.ai`. The
-   `header_up` line keeps its rate limiting working, as its old Caddyfile did.
-3. Run `sudo systemctl reload caddy`. Caddy gets both certificates automatically.
+4. From the VPS checkout, start the app and import the roster:
 
-## 4. The app
+   ```sh
+   ./scripts/deploy.sh
+   docker compose cp roster.csv app:/tmp/roster.csv
+   docker compose exec app python -m coffee.roster /tmp/roster.csv
+   ```
 
-```bash
-git clone https://github.com/joshestein/coffee-bot ~/coffee-bot && cd ~/coffee-bot
-cp .env.example .env   # fill in the tokens, SECRET_KEY, BASE_URL, ADMIN_SLACK_IDS
-./scripts/deploy.sh
-```
-
-Then load the roster (the CSV holds real names, so it isn't committed):
-
-```bash
-docker compose cp roster.csv app:/tmp/roster.csv
-docker compose exec app python -m coffee.roster /tmp/roster.csv
-```
-
-Check `https://coffee.princint.ai/healthz`, then run `/coffee` in Slack.
-
-## 5. Automatic deploys
-
-In the GitHub repo settings, create an environment called `production` and set:
-
-- Secrets:
-  - `VPS_SSH_KEY`: a deploy key that can SSH in as the user below.
-  - `VPS_KNOWN_HOSTS`: the output of `ssh-keyscan <vps-host>`.
-- Variables:
-  - `VPS_USER`, `VPS_HOST`
-  - `VPS_PATH`: e.g. `/home/<user>/coffee-bot`
+5. In the GitHub `production` environment, set the secrets `VPS_SSH_KEY` (deploy
+   key) and `VPS_KNOWN_HOSTS` (verified SSH host key entry). Set the variables
+   `VPS_HOST`, `VPS_USER`, and `VPS_PATH` (absolute path to the checkout).
 
 ## Backups
 
-The DB is in the `coffee-data` volume. The bot copies it to `/data/backups`
-every night at 03:17, and `deploy.sh` copies it before each deploy. The newest
-14 of each are kept. To restore one, stop the app and copy a backup over
-`/data/coffee.db`.
+The `coffee-data` volume contains `/data/coffee.db` and `/data/backups/`.
+The bot retains the latest 14 daily backups (03:17 SAST) and 14 pre-deploy
+backups. To restore, stop the app, restore the selected backup as
+`/data/coffee.db` with any old SQLite `-wal` and `-shm` files moved aside,
+then start the app.

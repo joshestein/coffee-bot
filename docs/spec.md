@@ -70,22 +70,8 @@ repeats.
 
 ## Deploy
 
-- One Python container running:
-  - Slack Bolt (Socket Mode)
-  - FastAPI for the grid page
-  - APScheduler for the Friday jobs and reminders
-  - SQLite in a volume
-- It runs with Docker Compose on `127.0.0.1:8001`. CI tests, then deploys over
-  SSH.
-- Caddy runs natively on the VPS, configured in `/etc/caddy/Caddyfile`:
-
-  ```
-  coffee.princint.ai { reverse_proxy 127.0.0.1:8001 }
-  ```
-
-- Moving breakout-scheduler onto that Caddy:
-  - drop its `caddy` compose profile
-  - set its `TRUSTED_PROXIES=172.30.0.1`
+One Docker container runs Slack Bolt in Socket Mode, FastAPI, and APScheduler.
+SQLite lives in a persistent volume. See the [deployment guide](deploy.md).
 
 ## Launch
 
