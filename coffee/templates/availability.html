@@ -41,7 +41,7 @@
   .cell.hour { margin-top: 3px; }
   .summary { margin-top: 12px; font-size: 14px; color: var(--muted); }
 
-  .away-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  .away-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
   .away-row input, .away-row button {
     height: 42px; border-radius: 8px; border: 1px solid var(--muted);
     background: var(--surface); color: var(--text); font-size: 15px;
@@ -80,10 +80,14 @@
 
     <section aria-labelledby="away-h">
       <h2 id="away-h">Away</h2>
-      <div class="away-row">
-        <input type="date" id="away-date" aria-label="Day away">
-        <button type="button" id="away-add">Add</button>
-      </div>
+      <form class="away-row" id="away-form">
+        <input type="date" id="away-date" aria-label="First day away" required>
+        <label id="away-end-label" hidden>through
+          <input type="date" id="away-end" aria-label="Last day away" required disabled>
+        </label>
+        <button type="button" id="away-range" aria-controls="away-end-label" aria-expanded="false">Add end date</button>
+        <button type="submit">Add</button>
+      </form>
       <ul class="chips" id="away-list"></ul>
     </section>
 
@@ -161,23 +165,69 @@
 
   // Away days
   const dateInput = document.getElementById('away-date');
-  dateInput.min = data.today; dateInput.max = data.lastDay;
+  const endInput = document.getElementById('away-end');
+  const endLabel = document.getElementById('away-end-label');
+  const rangeButton = document.getElementById('away-range');
+  dateInput.min = data.today;
+  dateInput.max = endInput.max = data.lastDay;
+  function setRangeMode(enabled) {
+    endLabel.hidden = endInput.disabled = !enabled;
+    endInput.min = dateInput.value || data.today;
+    endInput.value = '';
+    rangeButton.textContent = enabled ? 'Remove end date' : 'Add end date';
+    rangeButton.setAttribute('aria-expanded', String(enabled));
+  }
+  rangeButton.onclick = () => {
+    setRangeMode(endInput.disabled);
+    if (!endInput.disabled) endInput.focus();
+  };
+  dateInput.oninput = () => { endInput.min = dateInput.value || data.today; };
+
   const list = document.getElementById('away-list');
-  const fmt = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  const formatter = new Intl.DateTimeFormat('en-GB', {
+    weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+  });
+  function nextDay(iso) {
+    const day = new Date(iso);
+    day.setUTCDate(day.getUTCDate() + 1);
+    return day.toISOString().slice(0, 10);
+  }
   function renderAway() {
-    list.replaceChildren(...[...away].sort().map(iso => {
-      const li = Object.assign(document.createElement('li'), { className: 'chip', textContent: fmt(iso) });
+    const groups = [];
+    for (const day of [...away].sort()) {
+      const previous = groups.at(-1);
+      if (previous && nextDay(previous.at(-1)) === day) previous.push(day);
+      else groups.push([day]);
+    }
+    list.replaceChildren(...groups.map(days => {
+      const first = new Date(days[0]);
+      const label = days.length === 1 ? formatter.format(first) : formatter.formatRange(first, new Date(days.at(-1)));
+      const li = Object.assign(document.createElement('li'), { className: 'chip', textContent: label });
       const x = Object.assign(document.createElement('button'), { type: 'button', textContent: '×' });
-      x.setAttribute('aria-label', `Remove ${fmt(iso)}`);
-      x.onclick = () => { away.delete(iso); dirty(); renderAway(); };
+      x.setAttribute('aria-label', `Remove ${label}`);
+      x.onclick = () => { days.forEach(day => away.delete(day)); dirty(); renderAway(); };
       li.append(x);
       return li;
     }));
   }
-  document.getElementById('away-add').onclick = () => {
-    const v = dateInput.value;
-    if (!v || v < data.today || v > data.lastDay) return;
-    away.add(v); dateInput.value = ''; dirty(); renderAway();
+  document.getElementById('away-form').onsubmit = event => {
+    event.preventDefault();
+    const last = endInput.value || dateInput.value;
+    const added = [];
+    for (let day = dateInput.value; day <= last; day = nextDay(day)) {
+      if (!away.has(day)) added.push(day);
+      if (away.size + added.length > data.maxAwayDays) {
+        status.className = 'status error';
+        status.textContent = `You can add up to ${data.maxAwayDays} away days in total.`;
+        return;
+      }
+    }
+    added.forEach(day => away.add(day));
+    dateInput.value = '';
+    setRangeMode(false);
+    dirty();
+    renderAway();
+    dateInput.focus();
   };
 
   // Save

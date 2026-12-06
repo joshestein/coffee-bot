@@ -86,6 +86,7 @@ def create_app(db: DB, cfg: Config, client: WebClient) -> FastAPI:
                 "pattern": sorted(pattern),
                 "away": sorted(d.isoformat() for d in away if d >= today),
                 "today": today.isoformat(),
+                "maxAwayDays": MAX_AWAY_DAYS,
                 "lastDay": (cfg.last_week + timedelta(days=4)).isoformat(),  # Friday of the last pairing week
             }
         )
