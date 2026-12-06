@@ -70,12 +70,12 @@
 
   <div id="app" hidden>
     <h1 id="title">When are you free?</h1>
-    <p>Your preference is <strong id="frequency"></strong>. You can change it in Coffee Bot’s Home tab in Slack.</p>
-    <p class="lede">Select all the 30-minute times that work for you. Each gives the bot another chance to find you a partner. Times are in SAST.</p>
+    <p class="lede">Click or drag to select your usual 30-minute slots (SAST).</p>
 
     <section>
       <div class="grid" id="grid" role="group" aria-label="Weekly availability, Monday to Friday, 09:00 to 18:00"></div>
       <p class="summary" id="summary" aria-live="polite"></p>
+      <p class="summary"><strong id="frequency"></strong> · Change in Coffee Bot’s Slack Home tab.</p>
     </section>
 
     <section aria-labelledby="away-h">
@@ -138,7 +138,7 @@
   function render() {
     cells.forEach(c => c.setAttribute('aria-pressed', selected.has(c.dataset.k)));
     const n = selected.size;
-    summary.textContent = `${n} possible ${n === 1 ? 'time' : 'times'} selected`;
+    summary.textContent = `${n} ${n === 1 ? 'slot' : 'slots'} selected`;
   }
   function setCell(k, on) { on ? selected.add(k) : selected.delete(k); dirty(); }
 
