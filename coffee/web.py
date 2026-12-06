@@ -79,7 +79,6 @@ def create_app(db: DB, cfg: Config, client: WebClient) -> FastAPI:
         pattern, away = db.availability(user)
         today = cfg.now().date()
         return page({
-            "name": db.person(user)["name"].split()[0],
             "pattern": sorted(pattern),
             "away": sorted(d.isoformat() for d in away if d >= today),
             "today": today.isoformat(),

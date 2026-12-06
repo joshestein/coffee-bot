@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Coffee availability · PIBBSS Fellowship</title>
+<title>Coffee availability</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,600;1,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -38,26 +38,24 @@
     -webkit-font-smoothing: antialiased;
   }
   main { max-width: 720px; margin: 0 auto; padding: 40px 16px 64px; }
-  .eyebrow, h1, h2, button, .label, .times, .days, .summary, .chip, footer, input {
+  h1, h2, button, .times, .days, .summary, .chip, .status, input {
     font-family: Manrope, system-ui, sans-serif;
   }
-  .eyebrow { margin: 0 0 12px; color: var(--primary); font-weight: 700; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; }
-  h1 { margin: 0 0 12px; font-weight: 600; font-size: clamp(28px, 6vw, 40px); line-height: 1.15; letter-spacing: -.01em; }
-  h2 { margin: 0 0 4px; font-weight: 600; font-size: 20px; }
+  h1 { margin: 0 0 4px; font-weight: 600; font-size: clamp(28px, 6vw, 40px); line-height: 1.15; letter-spacing: -.01em; }
+  h2 { margin: 0; font-weight: 600; font-size: 17px; }
   p { margin: 0 0 16px; }
-  .lede { color: var(--muted); max-width: 56ch; }
+  .lede { color: var(--muted); }
   section { margin-top: 32px; }
 
-  .presets { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
   button {
-    font-weight: 600; font-size: 13px; letter-spacing: .06em; text-transform: uppercase;
-    border-radius: 999px; padding: 9px 16px; cursor: pointer;
+    font-weight: 600; font-size: 15px;
+    border-radius: 6px; padding: 8px 14px; cursor: pointer;
     border: 1.5px solid var(--primary-strong); background: transparent; color: var(--primary-strong);
   }
   @media (prefers-color-scheme: dark) { button { border-color: var(--primary); color: var(--primary); } }
   button:hover { background: var(--sand); }
   button:focus-visible, .cell:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-  button.primary { background: var(--primary-strong); color: var(--on-primary); border-color: var(--primary-strong); padding: 13px 28px; font-size: 14px; }
+  button.primary { background: var(--primary-strong); color: var(--on-primary); border-color: var(--primary-strong); padding: 10px 24px; }
   button.primary:hover { filter: brightness(1.08); background: var(--primary-strong); }
   button:disabled { opacity: .5; cursor: default; }
 
@@ -68,7 +66,7 @@
   .days { font-weight: 600; font-size: 13px; text-align: center; color: var(--muted); padding-bottom: 4px; }
   .times { font-size: 12px; color: var(--muted); text-align: right; padding-right: 8px; line-height: 26px; height: 26px; }
   .cell {
-    height: 26px; border: 0; border-radius: 4px; padding: 0; text-transform: none; letter-spacing: 0;
+    height: 26px; border: 0; border-radius: 2px; padding: 0;
     background: var(--sand); cursor: pointer;
   }
   .cell:hover { background: var(--tint); }
@@ -77,67 +75,55 @@
   .cell.hour { margin-top: 3px; }
   .summary { margin-top: 12px; font-size: 14px; color: var(--muted); }
 
-  .away-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+  .away-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
   input[type=date] {
-    font-size: 15px; padding: 8px 12px; border-radius: 8px; border: 1.5px solid var(--line);
+    font-size: 15px; padding: 7px 10px; border-radius: 6px; border: 1.5px solid var(--line);
     background: var(--surface); color: var(--text); color-scheme: light dark;
   }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding: 0; list-style: none; }
-  .chip { display: inline-flex; align-items: center; gap: 6px; background: var(--tint); border-radius: 999px; padding: 4px 6px 4px 12px; font-size: 14px; font-weight: 500; }
-  .chip button { border: 0; padding: 2px 8px; font-size: 16px; line-height: 1; color: inherit; }
+  .chips { margin: 8px 0 0; padding: 0; list-style: none; }
+  .chip { display: flex; align-items: center; justify-content: space-between; max-width: 240px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+  .chip button { border: 0; padding: 0 4px; font-size: 18px; line-height: 1; color: var(--muted); }
+  .chip button:hover { background: none; color: var(--danger); }
 
-  .clash { margin-top: 24px; padding: 16px 20px; border-radius: 12px; background: var(--sand); border-left: 4px solid var(--danger); }
+  .clash { margin-top: 24px; padding: 12px 16px; border-left: 3px solid var(--danger); background: var(--sand); }
   .clash ul { margin: 8px 0 16px; padding-left: 20px; }
-  .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 32px; }
-  .status { font-family: Manrope, system-ui, sans-serif; font-size: 14px; color: var(--muted); }
+  .actions { display: flex; gap: 12px; align-items: center; margin-top: 32px; }
+  .status { font-size: 14px; color: var(--muted); }
   .status.error { color: var(--danger); }
 
-  footer { margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
-  footer b { font-weight: 600; color: var(--text); }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <main>
-  <p class="eyebrow">PIBBSS Fellowship · Coffee</p>
-
   <div id="expired" hidden>
-    <h1>This link has expired</h1>
-    <p class="lede">Links last 24 hours. Type <b>/coffee</b> in Slack to get a fresh one.</p>
+    <h1>Link expired</h1>
+    <p class="lede">Type <b>/coffee</b> in Slack for a new one.</p>
   </div>
 
   <div id="app" hidden>
-    <h1 id="title">When are you free for coffee?</h1>
-    <p class="lede">Mark the half-hours you'd usually be up for a 30-minute coffee at the office. Drag to select several at once. The bot books coffees only in these slots.</p>
+    <h1 id="title">When are you free?</h1>
+    <p class="lede">Drag to mark when you're up for a 30-minute coffee.</p>
 
-    <section aria-labelledby="week-h">
-      <h2 id="week-h">Your usual week</h2>
-      <div class="presets">
-        <button type="button" data-preset="mornings">Mornings</button>
-        <button type="button" data-preset="afternoons">Afternoons</button>
-        <button type="button" data-preset="all">All week</button>
-        <button type="button" data-preset="clear">Clear</button>
-      </div>
+    <section>
       <div class="grid" id="grid" role="group" aria-label="Weekly availability, Monday to Friday, 09:00 to 18:00"></div>
       <p class="summary" id="summary" aria-live="polite"></p>
     </section>
 
     <section aria-labelledby="away-h">
-      <h2 id="away-h">Days away</h2>
-      <p class="lede">Travelling or off? Add the days and you won't be booked then.</p>
+      <h2 id="away-h">Away</h2>
       <div class="away-row">
-        <label class="label" for="away-date" hidden>Date</label>
-        <input type="date" id="away-date">
-        <button type="button" id="away-add">Add day</button>
+        <input type="date" id="away-date" aria-label="Day away">
+        <button type="button" id="away-add">Add</button>
       </div>
       <ul class="chips" id="away-list"></ul>
     </section>
 
     <div class="clash" id="clash" hidden role="alert">
-      <b>These coffees clash with your new availability:</b>
+      <b>This cancels:</b>
       <ul id="clash-list"></ul>
-      <button type="button" class="primary" id="clash-confirm">Cancel them and save</button>
-      <button type="button" id="clash-back">Keep editing</button>
+      <button type="button" class="primary" id="clash-confirm">Save anyway</button>
+      <button type="button" id="clash-back">Back</button>
     </div>
 
     <div class="actions">
@@ -146,7 +132,6 @@
     </div>
   </div>
 
-  <footer><b>Principles of Intelligence</b> · PIBBSS Fellowship</footer>
 </main>
 
 <script id="data" type="application/json">{{DATA}}</script>
@@ -155,7 +140,6 @@
   const data = JSON.parse(document.getElementById('data').textContent);
   if (data.error) { document.getElementById('expired').hidden = false; return; }
   document.getElementById('app').hidden = false;
-  document.getElementById('title').textContent = `When are you free for coffee, ${data.name}?`;
 
   const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
   const SLOTS = 18, START_MIN = 9 * 60;
@@ -188,9 +172,7 @@
   function render() {
     cells.forEach(c => c.setAttribute('aria-pressed', selected.has(c.dataset.k)));
     const n = selected.size;
-    summary.textContent = n
-      ? `${n} half-hour slot${n === 1 ? '' : 's'} a week (${n / 2} h).`
-      : 'No slots yet. The bot can only book you where you mark yourself free.';
+    summary.textContent = n ? `${n / 2} h a week` : '';
   }
   function setCell(k, on) { on ? selected.add(k) : selected.delete(k); dirty(); }
 
@@ -214,15 +196,6 @@
     const c = e.target.closest('.cell'); if (!c || e.detail !== 0) return;
     setCell(c.dataset.k, !selected.has(c.dataset.k)); render();
   });
-
-  document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => {
-    const p = b.dataset.preset;
-    if (p === 'clear' || p === 'all') selected.clear();
-    for (let d = 0; d < 5; d++) for (let s = 0; s < SLOTS; s++) {
-      if (p === 'all' || (p === 'mornings' && s < 6) || (p === 'afternoons' && s >= 8)) selected.add(key(d, s));
-    }
-    dirty(); render();
-  }));
 
   // Away days
   const dateInput = document.getElementById('away-date');
@@ -250,10 +223,10 @@
   const saveBtn = document.getElementById('save');
   const clash = document.getElementById('clash');
   let pendingCancel = [];
-  function dirty() { status.textContent = 'Unsaved changes'; status.className = 'status'; clash.hidden = true; pendingCancel = []; }
+  function dirty() { status.textContent = ''; status.className = 'status'; clash.hidden = true; pendingCancel = []; }
 
   async function save(cancel = []) {
-    saveBtn.disabled = true; status.className = 'status'; status.textContent = 'Saving…';
+    saveBtn.disabled = true; status.className = 'status'; status.textContent = '';
     try {
       const res = await fetch(location.pathname, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -267,15 +240,15 @@
         clash.hidden = false; status.textContent = '';
         document.getElementById('clash-confirm').focus();
       } else if (!res.ok) {
-        status.className = 'status error'; status.textContent = body.error || 'Something went wrong. Try again.';
+        status.className = 'status error'; status.textContent = body.error || "Couldn't save. Try again.";
       } else {
         clash.hidden = true;
         status.textContent = body.cancelled
-          ? `Saved ✓ ${body.cancelled} coffee${body.cancelled === 1 ? '' : 's'} cancelled.`
-          : 'Saved ✓ You can close this page.';
+          ? `Saved. ${body.cancelled} cancelled.`
+          : 'Saved';
       }
     } catch {
-      status.className = 'status error'; status.textContent = "Couldn't reach the server. Check your connection and try again.";
+      status.className = 'status error'; status.textContent = "Couldn't save. Try again.";
     } finally { saveBtn.disabled = false; }
   }
   saveBtn.onclick = () => save();

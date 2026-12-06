@@ -37,7 +37,7 @@ def test_page_shows_saved_availability(db, web):
     assert resp.status_code == 200
     assert resp.headers["referrer-policy"] == "no-referrer"
     data = page_data(resp)
-    assert data["pattern"] == [[0, 0], [4, 17]] and data["name"] == "A"
+    assert data["pattern"] == [[0, 0], [4, 17]]
 
 
 def test_bad_or_unknown_token_shows_expired(db, web):
