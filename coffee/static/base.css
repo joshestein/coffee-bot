@@ -1,0 +1,40 @@
+/* Principles of Intelligence brand palette (Brand Guidelines, Oct 2025). */
+:root {
+  --bg: #FDF9F4;          /* background */
+  --surface: #FFFFFF;
+  --text: #273247;        /* text */
+  --muted: #525E75;       /* neutral accent */
+  --primary: #78938A;     /* primary */
+  --primary-strong: #537469;
+  --accent: #92BA92;      /* accent */
+  --tint: #C9DDC9;
+  --sand: #F8EEDF;
+  --line: #E6E0D6;
+  --on-primary: #FDF9F4;
+  --danger: #9A4A3C;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #273247; --surface: #2F3B52; --text: #FDF9F4; --muted: #A9AFBA;
+    --primary: #92BA92; --primary-strong: #6FA06F; --tint: #3E5A55; --sand: #36435C;
+    --line: #435069; --on-primary: #273247; --danger: #E4A08F;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 400 17px/1.55 Lora, Georgia, serif;
+  -webkit-font-smoothing: antialiased;
+}
+main { max-width: 720px; margin: 0 auto; padding: 40px 16px 64px; }
+.brand { display: flex; gap: 8px; align-items: center; margin-bottom: 20px;
+  font: 600 15px/1.4 Manrope, system-ui, sans-serif; }
+.brand-mark { width: 24px; height: 28px; background: var(--primary-strong);
+  mask: url('/static/poi-mark.svg') center / contain no-repeat; }
+h1, h2, button, .times, .days, .summary, .chip, .status, input {
+  font-family: Manrope, system-ui, sans-serif;
+}
+h1 { margin: 0 0 4px; font-weight: 600; font-size: clamp(28px, 6vw, 40px); line-height: 1.15; letter-spacing: -.01em; }
+h2 { margin: 0; font-weight: 600; font-size: 17px; }
+p { margin: 0 0 16px; }
+.lede { color: var(--muted); }
