@@ -71,8 +71,6 @@ class DB:
         with self.tx() as c:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(SCHEMA)
-            if "revision" not in {r[1] for r in c.execute("PRAGMA table_info(rounds)")}:
-                c.execute("ALTER TABLE rounds ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
 
     @contextmanager
     def _use(self, c: sqlite3.Connection | None) -> Iterator[sqlite3.Connection]:
