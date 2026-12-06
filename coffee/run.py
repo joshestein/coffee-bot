@@ -27,7 +27,7 @@ def weeks(cfg: Config, db: DB, c: sqlite3.Connection | None = None) -> list[date
     return pairing_weeks(cfg.first_week, cfg.last_week, set(cfg.skip_weeks) | db.skip_weeks(c))
 
 
-def _pairing_weeks(db: DB, cfg: Config, week: date, c: sqlite3.Connection) -> list[date]:
+def _require_pairing_week(db: DB, cfg: Config, week: date, c: sqlite3.Connection) -> list[date]:
     calendar = weeks(cfg, db, c)
     if week not in calendar:
         raise RoundError(f"{week} isn't a pairing week.")
@@ -135,7 +135,7 @@ def _prepare_proposal(db: DB, cfg: Config, week: date, reroll: bool,
                       revision: int | None) -> Proposal | _MatchRequest:
     with db.tx() as c:
         c.execute("BEGIN")  # Read the revision and its coffees from the same snapshot.
-        calendar = _pairing_weeks(db, cfg, week, c)
+        calendar = _require_pairing_week(db, cfg, week, c)
         existing = db.round(week, c)
         if existing and existing["status"] == "sent":
             raise RoundError(f"The round for {week} was already sent.")
@@ -157,7 +157,7 @@ def _save_proposal(db: DB, cfg: Config, week: date, request: _MatchRequest,
                    result: WeekResult, reroll: bool) -> Proposal:
     w = week.isoformat()
     with db.tx(immediate=True) as c:
-        _pairing_weeks(db, cfg, week, c)
+        _require_pairing_week(db, cfg, week, c)
         current = db.round(week, c)
         if current and current["status"] == "sent":
             raise RoundError(f"The round for {week} was sent while matching.")
@@ -191,7 +191,7 @@ def propose(db: DB, cfg: Config, week: date, reroll: bool = False, revision: int
 
 def hold(db: DB, cfg: Config, week: date, revision: int | None = None) -> None:
     with db.tx(immediate=True) as c:
-        _pairing_weeks(db, cfg, week, c)
+        _require_pairing_week(db, cfg, week, c)
         _unsent_round(db, c, week, ("proposed",), revision)
         c.execute("UPDATE rounds SET status = 'held' WHERE week = ?", (week.isoformat(),))
 
@@ -204,7 +204,7 @@ def send(db: DB, cfg: Config, week: date, revision: int | None = None,
     """
     w = week.isoformat()
     with db.tx(immediate=True) as c:
-        _pairing_weeks(db, cfg, week, c)
+        _require_pairing_week(db, cfg, week, c)
         rnd = _unsent_round(db, c, week, ("proposed", "held") if include_held else ("proposed",), revision)
         proposed = db.coffees(week, "proposed", c)
         now = cfg.now()
