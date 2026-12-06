@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
@@ -52,6 +53,7 @@ def parse_availability(body: dict) -> tuple[set[tuple[int, int]], set[date]]:
 
 def create_app(db: DB, cfg: Config, client: WebClient) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
     def page(data: dict, status: int = 200) -> HTMLResponse:
         payload = json.dumps(data).replace("</", "<\\/")  # safe inside <script>
