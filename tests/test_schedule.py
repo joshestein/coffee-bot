@@ -27,7 +27,6 @@ def test_coffees_due():
     assert coffees_due("biweekly", 2) == 1
     assert coffees_due("monthly", 3) == 0
     assert coffees_due("monthly", 4) == 1
-    assert coffees_due("paused", None) == 0
 
 
 def test_pairing_weeks_skip_holiday():

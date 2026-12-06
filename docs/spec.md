@@ -17,7 +17,7 @@ Town office. All times SAST.
   - Set on a web page (`coffee.princint.ai`).
   - It's reached by a link the bot DMs, signed with a 24h expiry. The link is
     the login.
-- **Frequency:** 2/week, weekly, every 2 weeks, monthly, or paused.
+- **Frequency:** 2/week, weekly, every 2 weeks, or monthly. Pausing preserves the selected frequency.
   - Weeks are counted in pairing weeks, so skipped weeks don't count.
 
 Edits apply to future rounds. If an edit clashes with a booked coffee, the page

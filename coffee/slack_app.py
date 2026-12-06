@@ -26,7 +26,7 @@ FREQUENCY_LABELS = {
     "biweekly": "Every 2 weeks",
     "monthly": "Once a month",
 }
-assert set(FREQUENCY_LABELS) == set(FREQUENCIES) - {"paused"}
+assert set(FREQUENCY_LABELS) == set(FREQUENCIES)
 
 MEET_HINT = "Meet in the office kitchen at 50 Kloof St, or grab a coffee nearby."
 

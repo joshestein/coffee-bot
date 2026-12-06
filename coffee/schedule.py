@@ -19,7 +19,6 @@ FREQUENCIES: dict[str, tuple[int, int]] = {
     "weekly": (1, 1),
     "biweekly": (1, 2),
     "monthly": (1, 4),
-    "paused": (0, 1),
 }
 
 
