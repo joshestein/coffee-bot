@@ -7,9 +7,9 @@ from datetime import date, datetime, timedelta
 from typing import NamedTuple
 
 from coffee.config import Config
-from coffee.db import DB
+from coffee.db import DB, Coffee
 from coffee.matching import Person, WeekInput, WeekResult, match_week, pair_key
-from coffee.schedule import SLOT_MINUTES, coffees_due, pairing_weeks, week_slots, weeks_between
+from coffee.schedule import SLOT_MINUTES, TZ, coffees_due, pairing_weeks, week_slots, weeks_between
 
 
 class RoundError(ValueError):
@@ -19,7 +19,7 @@ class RoundError(ValueError):
 class Proposal(NamedTuple):
     revision: int
     held: bool
-    coffees: list[sqlite3.Row]
+    coffees: list[Coffee]
     missed: list[str]  # due more coffees than proposed (some may still have one)
 
 
@@ -44,7 +44,7 @@ def skip(db: DB, week: date) -> None:
 
 def outcomes(coffees, missed) -> dict[str, str]:
     """Per person in a round: 'full' (got all they were due), 'short' (some) or 'none'."""
-    matched = {pid for c in coffees for pid in (c["a"], c["b"])}
+    matched = {pid for c in coffees for pid in (c.a, c.b)}
     return {pid: "full" for pid in matched} | {pid: "short" if pid in matched else "none" for pid in missed}
 
 
@@ -54,12 +54,12 @@ def priorities(db: DB, week: date) -> dict[str, int]:
     Rounds they weren't due in have no row, and a 'full' round with a cancelled coffee is
     skipped too, so neither raises nor resets it.
     """
-    cancelled = {(c["week"], pid) for c in db.coffees(status="cancelled") for pid in (c["a"], c["b"])}
+    cancelled = {(c.week, pid) for c in db.coffees(status="cancelled") for pid in (c.a, c.b)}
     out: dict[str, int] = {}
     done: set[str] = set()
     for r in db.outcomes(week):
         pid = r["slack_id"]
-        if pid in done or (r["outcome"] == "full" and (r["week"], pid) in cancelled):
+        if pid in done or (r["outcome"] == "full" and (date.fromisoformat(r["week"]), pid) in cancelled):
             continue
         if r["outcome"] == "full":
             done.add(pid)
@@ -74,13 +74,13 @@ def build_week(db: DB, week: date, all_weeks: list[date], now: datetime, reroll_
     last: dict[str, datetime] = {}
     met: dict = {}
     for c in booked:
-        start = datetime.fromisoformat(c["start"])
-        if date.fromisoformat(c["week"]) >= week:
+        start = c.start
+        if c.week >= week:
             continue  # only history before this week
-        for pid in (c["a"], c["b"]):
+        for pid in (c.a, c.b):
             last[pid] = max(last.get(pid, start), start)
         ago = weeks_between(start, week, all_weeks)
-        key = pair_key(c["a"], c["b"])
+        key = pair_key(c.a, c.b)
         met[key] = min(met.get(key, ago), ago)
     for key in reroll_pairs:
         met[key] = 0  # last proposal's pairs count as repeats from 0 weeks ago
@@ -149,7 +149,7 @@ def _prepare_proposal(db: DB, cfg: Config, week: date, reroll: bool,
             seed = existing["seed"] + 1
             old = previous.coffees
 
-    week_input = build_week(db, week, calendar, cfg.now(), frozenset(pair_key(c["a"], c["b"]) for c in old))
+    week_input = build_week(db, week, calendar, cfg.now(), frozenset(pair_key(c.a, c.b) for c in old))
     return _MatchRequest(week_input, seed, _revision(existing))
 
 
@@ -197,7 +197,7 @@ def hold(db: DB, cfg: Config, week: date, revision: int | None = None) -> None:
 
 
 def send(db: DB, cfg: Config, week: date, revision: int | None = None,
-         include_held: bool = True) -> list[sqlite3.Row]:
+         include_held: bool = True) -> list[Coffee]:
     """Book the proposal and record who missed out, once. Returns the booked coffees.
 
     The scheduled send passes include_held=False so a held round is left alone.
@@ -208,7 +208,7 @@ def send(db: DB, cfg: Config, week: date, revision: int | None = None,
         rnd = _unsent_round(db, c, week, ("proposed", "held") if include_held else ("proposed",), revision)
         proposed = db.coffees(week, "proposed", c)
         now = cfg.now()
-        if any(datetime.fromisoformat(p["start"]) <= now for p in proposed):
+        if any(p.start <= now for p in proposed):
             raise RoundError(f"Some proposed slots for {week} have passed. "
                              "Run `/coffee admin reroll` for a fresh proposal.")
         missed = [s for s in rnd["shortfall"].split(",") if s]
@@ -219,26 +219,26 @@ def send(db: DB, cfg: Config, week: date, revision: int | None = None,
         return db.coffees(week, "booked", c)
 
 
-def cancel(db: DB, coffee_id: int) -> sqlite3.Row | None:
+def cancel(db: DB, coffee_id: int) -> Coffee | None:
     """Cancel a booked coffee. Returns it, or None if it wasn't booked.
 
     Priority-neutral by construction: `priorities` skips rounds with a cancelled coffee.
     """
     with db.tx(immediate=True) as c:
         coffee = db.coffee(coffee_id, c)
-        if not coffee or coffee["status"] != "booked":
+        if not coffee or coffee.status != "booked":
             return None
         db.update_coffee(coffee_id, c, status="cancelled")
         return db.coffee(coffee_id, c)
 
 
-def reschedule(db: DB, coffee_id: int, start: datetime, now: datetime) -> sqlite3.Row | None:
+def reschedule(db: DB, coffee_id: int, start: datetime, now: datetime) -> Coffee | None:
     """Move a booked coffee to `start` if that's still free. Returns it, or None."""
     with db.tx(immediate=True) as c:
         coffee = db.coffee(coffee_id, c)
-        if not coffee or coffee["status"] != "booked" or start not in reschedule_options(db, coffee_id, now, None, c):
+        if not coffee or coffee.status != "booked" or start not in reschedule_options(db, coffee_id, now, None, c):
             return None
-        db.update_coffee(coffee_id, c, start=start.isoformat(), reminded=0)
+        db.update_coffee(coffee_id, c, start=start.astimezone(TZ).isoformat(), reminded=0)
         return db.coffee(coffee_id, c)
 
 
@@ -246,26 +246,26 @@ def reschedule_options(db: DB, coffee_id: int, now: datetime, limit: int | None 
                        c: sqlite3.Connection | None = None) -> list[datetime]:
     """Next slots this week both people are free, on days neither has another coffee."""
     coffee = db.coffee(coffee_id, c)
-    week = date.fromisoformat(coffee["week"])
-    current = datetime.fromisoformat(coffee["start"])
+    week = coffee.week
+    current = coffee.start
     free = None
     busy_days = set()
-    for pid in (coffee["a"], coffee["b"]):
+    for pid in (coffee.a, coffee.b):
         pattern, away = db.availability(pid, c)
         slots = week_slots(week, pattern, away)
         free = slots if free is None else free & slots
     for other in db.coffees(week, "booked", c):
-        if other["id"] != coffee_id and {other["a"], other["b"]} & {coffee["a"], coffee["b"]}:
-            busy_days.add(datetime.fromisoformat(other["start"]).date())
+        if other.id != coffee_id and {other.a, other.b} & {coffee.a, coffee.b}:
+            busy_days.add(other.start.date())
     options = sorted(s for s in free if s > now and s != current and s.date() not in busy_days)
     return options[:limit]
 
 
-def coffees_to_remind(db: DB, now: datetime, minutes: int = 15) -> list:
+def coffees_to_remind(db: DB, now: datetime, minutes: int = 15) -> list[Coffee]:
     soon = now + timedelta(minutes=minutes)
     return [
         c for c in db.coffees(status="booked")
-        if c["channel"] and not c["reminded"] and now < datetime.fromisoformat(c["start"]) <= soon
+        if c.channel and not c.reminded and now < c.start <= soon
     ]
 
 

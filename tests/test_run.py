@@ -32,7 +32,7 @@ def add(db, sid, role="fellow", rm=None, pattern=ALL, freq="weekly", joined=True
 
 
 def pairs(coffees):
-    return {frozenset((c["a"], c["b"])) for c in coffees}
+    return {frozenset((c.a, c.b)) for c in coffees}
 
 
 def test_propose_and_send(db):
@@ -107,7 +107,7 @@ def test_past_slots_not_booked(db):
     add(db, "b", pattern={(0, 0), (1, 0)})
     late = datetime(2026, 12, 7, 12, 0, tzinfo=TZ)  # Monday noon: Monday 09:00 has passed
     (c,) = run.propose(db, config(late), W1).coffees
-    assert datetime.fromisoformat(c["start"]).date() == date(2026, 12, 8)
+    assert c.start.date() == date(2026, 12, 8)
 
 
 def test_reschedule_options(db):
@@ -115,8 +115,8 @@ def test_reschedule_options(db):
     add(db, "b", pattern={(0, 0), (1, 0), (1, 1), (2, 0)})
     run.propose(db, config(), W1)
     (c,) = run.send(db, config(), W1)
-    options = run.reschedule_options(db, c["id"], FRI)
-    assert datetime.fromisoformat(c["start"]) not in options
+    options = run.reschedule_options(db, c.id, FRI)
+    assert c.start not in options
     assert len(options) == 3
 
 
@@ -125,12 +125,12 @@ def test_reminders(db):
     add(db, "b", pattern={(0, 0)})
     run.propose(db, config(), W1)
     (c,) = run.send(db, config(), W1)
-    start = datetime.fromisoformat(c["start"])
+    start = c.start
     assert run.coffees_to_remind(db, start - timedelta(minutes=10)) == []  # not delivered yet
-    db.update_coffee(c["id"], channel="G1", ts="1")
+    db.update_coffee(c.id, channel="G1", ts="1")
     assert run.coffees_to_remind(db, start - timedelta(minutes=30)) == []
-    assert [r["id"] for r in run.coffees_to_remind(db, start - timedelta(minutes=10))] == [c["id"]]
-    db.update_coffee(c["id"], reminded=1)
+    assert [r.id for r in run.coffees_to_remind(db, start - timedelta(minutes=10))] == [c.id]
+    db.update_coffee(c.id, reminded=1)
     assert run.coffees_to_remind(db, start - timedelta(minutes=10)) == []
 
 
@@ -200,10 +200,10 @@ def test_cancel_is_neutral_for_priority(db):
     # Cancelled after the next round already ran (a Friday-afternoon coffee): still neutral.
     run.propose(db, config(fri2), W3)
     run.send(db, config(fri2), W3)
-    (theirs,) = [c for c in booked if missed in (c["a"], c["b"])]
-    assert run.cancel(db, theirs["id"])["status"] == "cancelled"
+    (theirs,) = [c for c in booked if missed in (c.a, c.b)]
+    assert run.cancel(db, theirs.id).status == "cancelled"
     assert run.priorities(db, W3)[missed] == 1  # their turn isn't lost
-    assert run.cancel(db, theirs["id"]) is None
+    assert run.cancel(db, theirs.id) is None
 
 
 def test_partial_shortfall(db):
@@ -221,10 +221,10 @@ def test_reschedule_rechecks(db):
     add(db, "b", pattern={(0, 0), (1, 0)})
     run.propose(db, config(), W1)
     (c,) = run.send(db, config(), W1)
-    (option,) = run.reschedule_options(db, c["id"], FRI)
-    assert not run.reschedule(db, c["id"], option + timedelta(hours=1), FRI)
-    assert run.reschedule(db, c["id"], option, FRI)
-    assert db.coffee(c["id"])["start"] == option.isoformat()
+    (option,) = run.reschedule_options(db, c.id, FRI)
+    assert not run.reschedule(db, c.id, option + timedelta(hours=1), FRI)
+    assert run.reschedule(db, c.id, option, FRI)
+    assert db.coffee(c.id).start == option
 
 
 def test_preview_reuses_saved_proposal(db, monkeypatch):

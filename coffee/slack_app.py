@@ -13,7 +13,7 @@ from slack_sdk.errors import SlackApiError
 
 from coffee import run
 from coffee.config import Config
-from coffee.db import DB
+from coffee.db import DB, Coffee
 from coffee.run import Proposal, RoundError
 from coffee.schedule import FREQUENCIES, monday_of, preview_at, send_at, week_for_run
 from coffee.tokens import availability_url
@@ -58,22 +58,22 @@ def section(text: str) -> dict:
     return {"type": "section", "text": {"type": "mrkdwn", "text": text}}
 
 
-def match_blocks(coffee) -> list[dict]:
-    start = datetime.fromisoformat(coffee["start"])
-    if coffee["status"] == "cancelled":
-        return [section(f"~☕ <@{coffee['a']}> × <@{coffee['b']}>: *{fmt_slot(start)}*~\nCancelled for this week.")]
+def match_blocks(coffee: Coffee) -> list[dict]:
+    start = coffee.start
+    if coffee.status == "cancelled":
+        return [section(f"~☕ <@{coffee.a}> × <@{coffee.b}>: *{fmt_slot(start)}*~\nCancelled for this week.")]
     return [
-        section(f"☕ <@{coffee['a']}> × <@{coffee['b']}>: *{fmt_slot(start)}*\n{MEET_HINT}"),
+        section(f"☕ <@{coffee.a}> × <@{coffee.b}>: *{fmt_slot(start)}*\n{MEET_HINT}"),
         {"type": "actions", "elements": [
-            button("Reschedule", "reschedule", str(coffee["id"])),
-            button("Can't do this week", "cancel", str(coffee["id"]), style="danger"),
+            button("Reschedule", "reschedule", str(coffee.id)),
+            button("Can't do this week", "cancel", str(coffee.id), style="danger"),
             button("Update availability", "avail_link"),
         ]},
     ]
 
 
 def preview_blocks(week: date, p: Proposal) -> list[dict]:
-    lines = [f"• <@{c['a']}> × <@{c['b']}>: {fmt_slot(datetime.fromisoformat(c['start']))}" for c in p.coffees]
+    lines = [f"• <@{c.a}> × <@{c.b}>: {fmt_slot(c.start)}" for c in p.coffees]
     when = "held: use *Send now* when ready" if p.held else "sends at 12:00 unless held"
     text = f"*Proposed coffees for the {fmt_week(week)}* ({when})\n" + ("\n".join(lines) or "_No pairs._")
     outcome = run.outcomes(p.coffees, p.missed)
@@ -102,8 +102,8 @@ def home_view(db: DB, cfg: Config, user: str) -> dict:
         ]
     else:
         pattern, away = db.availability(user)
-        upcoming = [c for c in db.coffees(status="booked") if user in (c["a"], c["b"])
-                    and datetime.fromisoformat(c["start"]) > cfg.now()]
+        upcoming = [c for c in db.coffees(status="booked")
+                    if user in (c.a, c.b) and c.start > cfg.now()]
         options = [{"text": {"type": "plain_text", "text": label}, "value": key}
                    for key, label in FREQUENCY_LABELS.items()]
         freq = next((o for o in options if o["value"] == p["frequency"]), options[1])
@@ -111,8 +111,7 @@ def home_view(db: DB, cfg: Config, user: str) -> dict:
         avail = f"{len(pattern)} half-hour slots a week" if pattern else "⚠️ No availability set yet"
         if away:
             avail += f", away {len(away)} day(s)"
-        lines = [f"• {fmt_slot(datetime.fromisoformat(c['start']))} with <@{c['b'] if c['a'] == user else c['a']}>"
-                 for c in upcoming]
+        lines = [f"• {fmt_slot(c.start)} with <@{c.partner_of(user)}>" for c in upcoming]
         blocks = [
             section(f"☕ *Coffee bot*: {status}\n*Availability:* {avail}"),
             {"type": "actions", "elements": [
@@ -154,22 +153,22 @@ def notify(client: WebClient, db: DB, cfg: Config, week: date) -> int:
     retry = 0
     with _notify_lock:
         for c in db.coffees(week, "booked"):
-            if c["ts"]:
+            if c.ts:
                 continue
-            if datetime.fromisoformat(c["start"]) <= cfg.now():
-                run.cancel(db, c["id"])
+            if c.start <= cfg.now():
+                run.cancel(db, c.id)
                 continue
             try:
-                channel = client.conversations_open(users=f"{c['a']},{c['b']}")["channel"]["id"]
+                channel = client.conversations_open(users=f"{c.a},{c.b}")["channel"]["id"]
                 msg = client.chat_postMessage(channel=channel, text="You've got a coffee ☕", blocks=match_blocks(c))
             except SlackApiError as e:
-                log.warning("match message for coffee %s failed: %s", c["id"], e.response.get("error"))
+                log.warning("match message for coffee %s failed: %s", c.id, e.response.get("error"))
                 if e.response.get("error") in RETRYABLE:
                     retry += 1
                 else:
-                    run.cancel(db, c["id"])
+                    run.cancel(db, c.id)
                 continue
-            db.update_coffee(c["id"], channel=channel, ts=msg["ts"])
+            db.update_coffee(c.id, channel=channel, ts=msg["ts"])
         for pid in db.unnotified(week):
             try:
                 client.chat_postMessage(channel=pid, text=(
@@ -216,9 +215,9 @@ def tick(client: WebClient, db: DB, cfg: Config) -> None:
 
 def remind(client: WebClient, db: DB, cfg: Config) -> None:
     for c in run.coffees_to_remind(db, cfg.now()):
-        start = datetime.fromisoformat(c["start"])
-        client.chat_postMessage(channel=c["channel"], text=f"⏰ Coffee in 15 min ({start:%H:%M})!")
-        db.update_coffee(c["id"], reminded=1)
+        start = c.start
+        client.chat_postMessage(channel=c.channel, text=f"⏰ Coffee in 15 min ({start:%H:%M})!")
+        db.update_coffee(c.id, reminded=1)
 
 
 # Handlers -----------------------------------------------------------------------
@@ -365,10 +364,10 @@ def register(app: App, db: DB, cfg: Config) -> None:
         coffee_id, iso = body["actions"][0]["value"].split("|")
         if not (coffee := run.reschedule(db, int(coffee_id), datetime.fromisoformat(iso), cfg.now())):
             return respond(replace_original=True, text="That slot's no longer available.")
-        client.chat_update(channel=coffee["channel"], ts=coffee["ts"], text="Coffee rescheduled",
+        client.chat_update(channel=coffee.channel, ts=coffee.ts, text="Coffee rescheduled",
                            blocks=match_blocks(coffee))
-        client.chat_postMessage(channel=coffee["channel"], text=(
-            f"🔁 <@{body['user']['id']}> moved this coffee to *{fmt_slot(datetime.fromisoformat(iso))}*."))
+        client.chat_postMessage(channel=coffee.channel, text=(
+            f"🔁 <@{body['user']['id']}> moved this coffee to *{fmt_slot(coffee.start)}*."))
         respond(delete_original=True)
 
     @app.action("cancel")
@@ -376,9 +375,9 @@ def register(app: App, db: DB, cfg: Config) -> None:
         ack()
         if not (coffee := run.cancel(db, int(body["actions"][0]["value"]))):
             return
-        client.chat_update(channel=coffee["channel"], ts=coffee["ts"], text="Coffee cancelled",
+        client.chat_update(channel=coffee.channel, ts=coffee.ts, text="Coffee cancelled",
                            blocks=match_blocks(coffee))
-        client.chat_postMessage(channel=coffee["channel"], text=(
+        client.chat_postMessage(channel=coffee.channel, text=(
             f"<@{body['user']['id']}> can't make it this week. No worries, you'll both be matched again next week."))
 
     def admin_button(action_id: str):

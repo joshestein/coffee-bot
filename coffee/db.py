@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import sqlite3
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Iterator
 
@@ -62,6 +63,32 @@ CREATE TABLE IF NOT EXISTS coffees (
 );
 CREATE INDEX IF NOT EXISTS coffees_week ON coffees (week);
 """
+
+
+@dataclass(frozen=True)
+class Coffee:
+    id: int
+    week: date
+    a: str
+    b: str
+    start: datetime
+    status: str
+    channel: str | None = None
+    ts: str | None = None
+    reminded: bool = False
+
+    def partner_of(self, user: str) -> str:
+        if user == self.a:
+            return self.b
+        if user == self.b:
+            return self.a
+        raise ValueError(f"{user} isn't a participant in coffee {self.id}.")
+
+
+def _coffee(row: sqlite3.Row) -> Coffee:
+    return Coffee(id=row["id"], week=date.fromisoformat(row["week"]), a=row["a"], b=row["b"],
+                  start=datetime.fromisoformat(row["start"]), status=row["status"],
+                  channel=row["channel"], ts=row["ts"], reminded=bool(row["reminded"]))
 
 
 class DB:
@@ -174,19 +201,20 @@ class DB:
             c.execute("UPDATE round_people SET notified = 1 WHERE week = ? AND slack_id = ?",
                       (week.isoformat(), slack_id))
 
-    def coffee(self, coffee_id: int, c: sqlite3.Connection | None = None) -> sqlite3.Row | None:
+    def coffee(self, coffee_id: int, c: sqlite3.Connection | None = None) -> Coffee | None:
         with self._use(c) as c:
-            return c.execute("SELECT * FROM coffees WHERE id = ?", (coffee_id,)).fetchone()
+            row = c.execute("SELECT * FROM coffees WHERE id = ?", (coffee_id,)).fetchone()
+            return _coffee(row) if row else None
 
     def coffees(self, week: date | None = None, status: str | None = None,
-                c: sqlite3.Connection | None = None) -> list[sqlite3.Row]:
+                c: sqlite3.Connection | None = None) -> list[Coffee]:
         sql, args = "SELECT * FROM coffees WHERE 1=1", []
         if week:
             sql, args = sql + " AND week = ?", [*args, week.isoformat()]
         if status:
             sql, args = sql + " AND status = ?", [*args, status]
         with self._use(c) as c:
-            return c.execute(sql + " ORDER BY start, id", args).fetchall()
+            return [_coffee(row) for row in c.execute(sql + " ORDER BY start, id", args)]
 
     def update_coffee(self, coffee_id: int, c: sqlite3.Connection | None = None, **fields) -> None:
         allowed = {"status", "start", "channel", "ts", "reminded"}

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -5,6 +6,7 @@ from slack_sdk.errors import SlackApiError
 
 from coffee import run
 from coffee.config import Config
+from coffee.db import Coffee
 from coffee.run import Proposal
 from coffee.schedule import TZ
 from coffee.slack_app import deliver, home_view, match_blocks, notify, preview_blocks, tick
@@ -42,7 +44,7 @@ def test_deliver_posts_group_dms_and_no_match(db):
     opened = [kw["users"] for name, kw in client.calls if name == "conversations_open"]
     assert len(opened) == 1
     (c,) = db.coffees(W1, "booked")
-    assert c["channel"] and c["ts"]
+    assert c.channel and c.ts
     dms = [kw["channel"] for name, kw in client.calls if name == "chat_postMessage" and "blocks" not in kw]
     assert len(dms) == 1  # the person who missed out
 
@@ -59,11 +61,10 @@ def test_home_view_states(db):
 
 
 def test_match_and_preview_blocks():
-    coffee = {"id": 1, "a": "A", "b": "B", "status": "booked",
-              "start": datetime(2026, 12, 10, 10, 30, tzinfo=TZ).isoformat()}
+    coffee = Coffee(1, W1, "A", "B", datetime(2026, 12, 10, 10, 30, tzinfo=TZ), "booked")
     text = match_blocks(coffee)[0]["text"]["text"]
     assert "Thu 10 Dec, 10:30–11:00" in text
-    assert "Cancelled" in match_blocks({**coffee, "status": "cancelled"})[0]["text"]["text"]
+    assert "Cancelled" in match_blocks(replace(coffee, status="cancelled"))[0]["text"]["text"]
     blocks = preview_blocks(W1, Proposal(3, False, [coffee], ["A", "C"]))
     assert "*No match:* <@C>" in blocks[0]["text"]["text"]
     assert "*Fewer than due:* <@A>" in blocks[0]["text"]["text"]
@@ -85,7 +86,7 @@ def test_failed_messages_are_retried_once(db):
     c = config()
     text = deliver(FakeClient(fail_posts=2), db, c, W1)
     assert "2 Slack message(s) failed" in text
-    assert len([x for x in db.coffees(W1, "booked") if not x["ts"]]) == 2
+    assert len([x for x in db.coffees(W1, "booked") if not x.ts]) == 2
     retry = FakeClient()
     assert notify(retry, db, c, W1) == 0
     assert len(posts(retry)) == 2  # the 2 failed match messages; the no-match DM went out first time
@@ -145,7 +146,7 @@ def test_scheduled_delivery_retries_on_the_next_tick(db):
 
     tick(client, db, cfg)
     assert db.round(W1)["status"] == "sent"
-    assert not db.coffees(W1, "booked")[0]["ts"]
+    assert not db.coffees(W1, "booked")[0].ts
     tick(client, db, cfg)
     assert len(posts(client)) == 1
-    assert db.coffees(W1, "booked")[0]["ts"]
+    assert db.coffees(W1, "booked")[0].ts
