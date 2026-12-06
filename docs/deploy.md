@@ -12,6 +12,9 @@ Run `/coffee` in Slack to verify the workspace connection.
 1. Create a Slack app from the [manifest](../slack-manifest.yaml) and install it
    in the workspace. Copy the bot token from **OAuth & Permissions**. Under
    **Basic Information**, create an app-level token with `connections:write`.
+   Under **Basic Information → Display Information**, upload the [coffee cup icon](../assets/coffee-bot.png)
+   and save. The artwork is OpenMoji’s [Hot Beverage](https://openmoji.org/library/emoji-2615/),
+   used under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 2. On the VPS, clone the repository and copy `.env.example` to `.env`. Set
    `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `BASE_URL=https://coffee.princint.ai`,
    and the comma-separated member IDs in `ADMIN_SLACK_IDS`. Generate
