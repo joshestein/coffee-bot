@@ -22,7 +22,9 @@ from coffee.tokens import read_token
 
 log = logging.getLogger(__name__)
 
-PAGE = (Path(__file__).parent / "templates" / "availability.html").read_text()
+TEMPLATES = Path(__file__).parent / "templates"
+PAGE = (TEMPLATES / "availability.html").read_text()
+LANDING_PAGE = (TEMPLATES / "landing.html").read_text()
 MAX_AWAY_DAYS = 120
 HEADERS = {
     # The token is in the URL: never send it to another site as a Referer.
@@ -62,6 +64,10 @@ def create_app(db: DB, cfg: Config, client: WebClient) -> FastAPI:
     def user_for(token: str) -> str | None:
         user = read_token(cfg.secret_key, token)
         return user if user and db.person(user) else None
+
+    @app.get("/", response_class=HTMLResponse)
+    def landing():
+        return HTMLResponse(LANDING_PAGE, headers=HEADERS)
 
     @app.get("/healthz")
     def healthz():
