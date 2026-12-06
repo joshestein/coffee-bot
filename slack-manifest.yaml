@@ -1,7 +1,7 @@
 # Paste into https://api.slack.com/apps -> Create New App -> From a manifest.
 display_information:
   name: Coffee Bot
-  description: Pairs fellows and RMs for 30-min coffees.
+  description: Pairs PIBBSS members for 30-min coffees.
 features:
   app_home:
     home_tab_enabled: true
