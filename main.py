@@ -9,6 +9,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 
+from coffee.backup import backup
 from coffee.config import Config
 from coffee.db import DB
 from coffee.schedule import TZ
@@ -26,6 +27,7 @@ def main() -> None:
     # tick does the Friday preview and send, messages and reminders, and catches up at startup.
     sched = BackgroundScheduler(timezone=TZ)
     sched.add_job(tick, "interval", minutes=1, args=(app.client, db, cfg), next_run_time=datetime.now(TZ))
+    sched.add_job(backup, "cron", hour=3, minute=17, args=(cfg.db_path,))
     sched.start()
 
     SocketModeHandler(app, cfg.slack_app_token).connect()  # Slack runs in background threads

@@ -1,0 +1,20 @@
+services:
+  app:
+    build: .
+    image: coffee-bot:latest
+    restart: unless-stopped
+    ports:
+      # Loopback only: Caddy on the host proxies coffee.princint.ai here.
+      # (Docker publishes ports past ufw, so "8001:8001" would expose plain http.)
+      - "127.0.0.1:8001:8001"
+    env_file:
+      - path: .env  # see .env.example
+        required: false
+    environment:
+      DB_PATH: /data/coffee.db
+    volumes:
+      - coffee-data:/data
+
+volumes:
+  # The DB and its backups (/data/backups). Back up this volume.
+  coffee-data:

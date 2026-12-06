@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+data
+*.db
+*.db-wal
+*.db-shm
+roster*.csv
+.env
+docs
+tests

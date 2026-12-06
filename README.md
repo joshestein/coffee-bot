@@ -13,7 +13,7 @@ Slack bot that pairs PIBBSS fellows and RMs for 30-min coffees. See
 4. `uv run --env-file .env python main.py`. This starts the Slack bot and the
    availability page on port 8001 (`PORT` to change it), at the `BASE_URL` links point to.
 
-Tests: `uv run pytest`.
+Tests: `uv run pytest`. Deploying: [docs/deploy.md](docs/deploy.md).
 
 Try a round without waiting for Friday: `/coffee admin preview 2026-12-14`,
 then **Send now**.
