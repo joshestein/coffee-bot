@@ -1,11 +1,10 @@
 import json
-from datetime import date, datetime
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
 
 from coffee import run
-from coffee.schedule import TZ
 from coffee.tokens import make_token
 from coffee.web import create_app
 from tests.test_run import W1, W2, add, config, db  # noqa: F401 (db fixture)
