@@ -7,11 +7,12 @@ from slack_sdk.errors import SlackApiError
 from coffee import run
 from coffee.config import Config
 from coffee.db import Coffee
+from coffee.matching import MatchingFailed
 from coffee.run import Proposal
 from coffee.schedule import TZ
 from coffee.slack_app import deliver, home_view, match_blocks, notify, preview_blocks, tick
 from coffee.tokens import read_token
-from tests.test_run import ALL, FRI, W1, add, config, db  # noqa: F401 (db fixture)
+from tests.test_run import ALL, FRI, W1, W2, add, config, db  # noqa: F401 (db fixture)
 
 
 class FakeClient:
@@ -39,8 +40,9 @@ def test_deliver_posts_group_dms_and_no_match(db):
     for s in "abc":
         add(db, s)
     run.propose(db, config(), W1)
+    assert deliver(db, config(), W1) == "Sent 1 coffees for the week of Mon 7 Dec. Messages go out within a minute."
     client = FakeClient()
-    assert deliver(client, db, config(), W1) == "Sent 1 coffees for the week of Mon 7 Dec."
+    notify(client, db, config(), W1)
     opened = [kw["users"] for name, kw in client.calls if name == "conversations_open"]
     assert len(opened) == 1
     (c,) = db.coffees(W1, "booked")
@@ -84,13 +86,14 @@ def test_failed_messages_are_retried_once(db):
         add(db, s)
     run.propose(db, config(), W1)
     c = config()
-    text = deliver(FakeClient(fail_posts=2), db, c, W1)
-    assert "2 Slack message(s) failed" in text
+    run.send(db, c, W1)
+    notify(FakeClient(fail_posts=2), db, c, W1)
     assert len([x for x in db.coffees(W1, "booked") if not x.ts]) == 2
     retry = FakeClient()
-    assert notify(retry, db, c, W1) == 0
+    notify(retry, db, c, W1)
     assert len(posts(retry)) == 2  # the 2 failed match messages; the no-match DM went out first time
-    assert notify(retry, db, c, W1) == 0 and len(posts(retry)) == 2  # nothing twice
+    notify(retry, db, c, W1)
+    assert len(posts(retry)) == 2  # nothing twice
 
 
 def test_permanent_failure_cancels_instead_of_retrying(db):
@@ -98,7 +101,8 @@ def test_permanent_failure_cancels_instead_of_retrying(db):
         add(db, s)
     run.propose(db, config(), W1)
     c = config()
-    assert "failed" not in deliver(FakeClient(fail_posts=1, error="user_not_found"), db, c, W1)
+    run.send(db, c, W1)
+    notify(FakeClient(fail_posts=1, error="user_not_found"), db, c, W1)
     assert db.coffees(W1, "booked") == [] and len(db.coffees(W1, "cancelled")) == 1
 
 
@@ -106,8 +110,9 @@ def test_partial_shortfall_gets_no_no_match_dm(db):
     add(db, "a", freq="twice_weekly")
     add(db, "b")
     run.propose(db, config(), W1)
+    run.send(db, config(), W1)
     client = FakeClient()
-    deliver(client, db, config(), W1)
+    notify(client, db, config(), W1)
     assert [p for p in posts(client) if "No coffee match" in p["text"]] == []
 
 
@@ -150,3 +155,37 @@ def test_scheduled_delivery_retries_on_the_next_tick(db):
     tick(client, db, cfg)
     assert len(posts(client)) == 1
     assert db.coffees(W1, "booked")[0].ts
+
+
+@pytest.mark.parametrize("error, retried", [("channel_not_found", False), ("ratelimited", True)])
+def test_failed_reminder_does_not_block_the_others(db, error, retried):
+    for sid in "abcd":
+        add(db, sid)
+    run.propose(db, config(), W1)
+    first, second = run.send(db, config(), W1)
+    start = datetime(2026, 12, 8, 10, 0, tzinfo=TZ)
+    for c in (first, second):
+        db.update_coffee(c.id, start=start.isoformat(), channel=f"G{c.id}", ts="1")
+    client = FakeClient(fail_posts=1, error=error)
+
+    tick(client, db, config(start - timedelta(minutes=10)))
+    assert [p["channel"] for p in posts(client)] == [f"G{second.id}"]
+    assert db.coffee(first.id).reminded is not retried
+    assert db.coffee(second.id).reminded
+
+
+def test_reminders_still_go_out_when_matching_fails(db, monkeypatch):
+    for sid in "ab":
+        add(db, sid)
+    run.propose(db, config(), W1)
+    (c,) = run.send(db, config(), W1)
+    fri2 = datetime(2026, 12, 11, 10, 0, tzinfo=TZ)  # W2's preview is due
+    db.update_coffee(c.id, start=(fri2 + timedelta(minutes=10)).isoformat(), channel="G1", ts="1")
+
+    def fail(*args, **kwargs):
+        raise MatchingFailed("UNKNOWN")
+
+    monkeypatch.setattr(run, "match_week", fail)
+    tick(FakeClient(), db, config(fri2))
+    assert db.round(W2) is None
+    assert db.coffee(c.id).reminded

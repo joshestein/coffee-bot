@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import re
-import threading
 from datetime import date, datetime
 
 from slack_bolt import App
@@ -14,6 +13,7 @@ from slack_sdk.errors import SlackApiError
 from coffee import run
 from coffee.config import Config
 from coffee.db import DB, Coffee
+from coffee.roster import add_person
 from coffee.run import Proposal, RoundError
 from coffee.schedule import FREQUENCIES, monday_of, preview_at, send_at, week_for_run
 from coffee.tokens import availability_url
@@ -137,64 +137,65 @@ def post_preview(client: WebClient, db: DB, cfg: Config, week: date, reroll: boo
         client.chat_postMessage(channel=admin, text="Coffee preview", blocks=preview_blocks(week, p))
 
 
-# One process; this stops the tick and an admin click posting the same message twice.
-_notify_lock = threading.Lock()
-
 # Slack errors worth retrying next minute. Anything else (e.g. a deactivated user) won't clear.
 RETRYABLE = {"ratelimited", "internal_error", "fatal_error", "service_unavailable", "request_timeout"}
 
 
-def notify(client: WebClient, db: DB, cfg: Config, week: date) -> int:
-    """Post a sent round's outstanding messages. Safe to retry. Returns how many will be retried.
+def notify(client: WebClient, db: DB, cfg: Config, week: date) -> None:
+    """Post a sent round's outstanding messages. Safe to retry: `tick` calls it every minute.
 
+    Only `tick` calls it, and the scheduler never overlaps runs of a job, so nothing posts twice.
     A coffee that can't be announced before it starts is cancelled (priority-neutral).
     """
-    retry = 0
-    with _notify_lock:
-        for c in db.coffees(week, "booked"):
-            if c.ts:
-                continue
-            if c.start <= cfg.now():
+    for c in db.coffees(week, "booked"):
+        if c.ts:
+            continue
+        if c.start <= cfg.now():
+            run.cancel(db, c.id)
+            continue
+        try:
+            channel = client.conversations_open(users=f"{c.a},{c.b}")["channel"]["id"]
+            msg = client.chat_postMessage(channel=channel, text="You've got a coffee ☕", blocks=match_blocks(c))
+        except SlackApiError as e:
+            log.warning("match message for coffee %s failed: %s", c.id, e.response.get("error"))
+            if e.response.get("error") not in RETRYABLE:
                 run.cancel(db, c.id)
+            continue
+        db.update_coffee(c.id, channel=channel, ts=msg["ts"])
+    for pid in db.unnotified(week):
+        try:
+            client.chat_postMessage(channel=pid, text=(
+                f"No coffee match for the {fmt_week(week)}, sorry! You'll get first pick next week. "
+                "More free slots make a match likelier."))
+        except SlackApiError as e:
+            log.warning("no-match DM to %s failed: %s", pid, e.response.get("error"))
+            if e.response.get("error") in RETRYABLE:
                 continue
-            try:
-                channel = client.conversations_open(users=f"{c.a},{c.b}")["channel"]["id"]
-                msg = client.chat_postMessage(channel=channel, text="You've got a coffee ☕", blocks=match_blocks(c))
-            except SlackApiError as e:
-                log.warning("match message for coffee %s failed: %s", c.id, e.response.get("error"))
-                if e.response.get("error") in RETRYABLE:
-                    retry += 1
-                else:
-                    run.cancel(db, c.id)
-                continue
-            db.update_coffee(c.id, channel=channel, ts=msg["ts"])
-        for pid in db.unnotified(week):
-            try:
-                client.chat_postMessage(channel=pid, text=(
-                    f"No coffee match for the {fmt_week(week)}, sorry! You'll get first pick next week. "
-                    "More free slots make a match likelier."))
-            except SlackApiError as e:
-                log.warning("no-match DM to %s failed: %s", pid, e.response.get("error"))
-                if e.response.get("error") in RETRYABLE:
-                    retry += 1
-                    continue
-            db.mark_notified(week, pid)
-    return retry
+        db.mark_notified(week, pid)
 
 
-def deliver(client: WebClient, db: DB, cfg: Config, week: date, revision: int | None = None) -> str:
-    """Book the week's proposal and message everyone. Returns a summary for admins."""
+def remind(client: WebClient, db: DB, now: datetime) -> None:
+    """Post the 15-minute reminders. A failed one is retried next minute if the error may clear."""
+    for c in run.coffees_to_remind(db, now):
+        try:
+            client.chat_postMessage(channel=c.channel, text=f"⏰ Coffee in 15 min ({c.start:%H:%M})!")
+        except SlackApiError as e:
+            log.warning("reminder for coffee %s failed: %s", c.id, e.response.get("error"))
+            if e.response.get("error") in RETRYABLE:
+                continue
+        db.update_coffee(c.id, reminded=1)
+
+
+def deliver(db: DB, cfg: Config, week: date, revision: int | None = None) -> str:
+    """Book the week's proposal. `tick` posts the messages. Returns a summary for admins."""
     booked = run.send(db, cfg, week, revision)
-    retry = notify(client, db, cfg, week)
-    text = f"Sent {len(booked)} coffees for the {fmt_week(week)}."
-    if retry:
-        text += f" {retry} Slack message(s) failed. The bot retries them every minute."
-    return text
+    return f"Sent {len(booked)} coffees for the {fmt_week(week)}. Messages go out within a minute."
 
 
 def tick(client: WebClient, db: DB, cfg: Config) -> None:
-    """Runs every minute, and once at startup, so a run missed while the bot was down still happens:
-    Friday preview from 10:00, send from 12:00, then retry any failed messages."""
+    """The one scheduled job. Runs every minute, and once at startup, so work missed while the
+    bot was down still happens: Friday preview from 10:00, send from 12:00, match messages
+    (and their retries), then reminders."""
     now = cfg.now()
     weeks = run.weeks(cfg, db)
     if week := week_for_run(now.date(), weeks):
@@ -205,18 +206,12 @@ def tick(client: WebClient, db: DB, cfg: Config) -> None:
                 rnd = db.round(week)
             if rnd and rnd["status"] == "proposed" and now >= send_at(week):
                 run.send(db, cfg, week, include_held=False)
-        except (RoundError, SlackApiError):
+        except Exception:  # e.g. MatchingFailed: log it, and still send messages and reminders below
             log.exception("scheduled run for %s failed", week)
     for w in weeks:
         if w >= monday_of(now.date()) and (rnd := db.round(w)) and rnd["status"] == "sent":
             notify(client, db, cfg, w)
-
-
-def remind(client: WebClient, db: DB, cfg: Config) -> None:
-    for c in run.coffees_to_remind(db, cfg.now()):
-        start = c.start
-        client.chat_postMessage(channel=c.channel, text=f"⏰ Coffee in 15 min ({start:%H:%M})!")
-        db.update_coffee(c.id, reminded=1)
+    remind(client, db, now)
 
 
 # Handlers -----------------------------------------------------------------------
@@ -284,13 +279,12 @@ def register(app: App, db: DB, cfg: Config) -> None:
             if sub == "hold":
                 run.hold(db, cfg, week)
                 return f"Held the {fmt_week(week)}. Use `/coffee admin send` to send it."
-            return deliver(client, db, cfg, week)
+            return deliver(db, cfg, week)
         if sub == "skip" and len(args) == 2:
             week = parse_monday(args[1])
             run.skip(db, week)
             return f"The {fmt_week(week)} will be skipped."
         if sub == "add" and len(args) >= 3:
-            from coffee.roster import add_person
             return add_person(client, db, args[1], args[2], args[3] if len(args) > 3 else None)
         if sub == "announce":
             client.chat_postMessage(channel=channel, text="Coffee bot", blocks=[
@@ -398,7 +392,7 @@ def register(app: App, db: DB, cfg: Config) -> None:
 
     @admin_button("admin_send")
     def admin_send(client, respond, week, revision):
-        respond(replace_original=False, text=deliver(client, db, cfg, week, revision))
+        respond(replace_original=False, text=deliver(db, cfg, week, revision))
 
     @admin_button("admin_reroll")
     def admin_reroll(client, respond, week, revision):

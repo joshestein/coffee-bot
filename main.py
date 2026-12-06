@@ -10,7 +10,7 @@ from slack_bolt.adapter.socket_mode import SocketModeHandler
 from coffee.config import Config
 from coffee.db import DB
 from coffee.schedule import TZ
-from coffee.slack_app import register, remind, tick
+from coffee.slack_app import register, tick
 
 
 def main() -> None:
@@ -20,10 +20,9 @@ def main() -> None:
     app = App(token=cfg.slack_bot_token)
     register(app, db, cfg)
 
-    # tick does the Friday preview and send, and catches up on them at startup.
+    # tick does the Friday preview and send, messages and reminders, and catches up at startup.
     sched = BackgroundScheduler(timezone=TZ)
     sched.add_job(tick, "interval", minutes=1, args=(app.client, db, cfg), next_run_time=datetime.now(TZ))
-    sched.add_job(remind, "interval", minutes=1, args=(app.client, db, cfg))
     sched.start()
 
     SocketModeHandler(app, cfg.slack_app_token).start()
