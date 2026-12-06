@@ -203,6 +203,31 @@ def test_send_rejects_passed_slots(db):
         run.send(db, config(datetime(2026, 12, 7, 12, 0, tzinfo=TZ)), W1)
 
 
+def test_send_drops_coffees_at_slots_no_longer_free(db):
+    for s in "abcd":
+        add(db, s, pattern={(0, 0)})
+    p = run.propose(db, config(), W1)
+    gone = p.coffees[0]
+    db.set_availability(gone.a, set(), set(), FRI)  # after the preview, before the send
+    booked = run.send(db, config(), W1)
+    assert pairs(booked) == pairs(p.coffees[1:])
+    assert db.coffee(gone.id) is None
+    assert set(db.unnotified(W1)) == {gone.a, gone.b}  # missed out: priority and a no-match DM
+    assert run.priorities(db, W2) == {gone.a: 1, gone.b: 1}
+
+
+def test_set_availability_saves_nothing_until_clashes_confirmed(db):
+    add(db, "a", pattern={(0, 0)})
+    add(db, "b", pattern={(0, 0)})
+    run.propose(db, config(), W1)
+    (c,) = run.send(db, config(), W1)
+    assert run.set_availability(db, "a", {(1, 0)}, set(), [], FRI) == [c]
+    assert db.availability("a")[0] == {(0, 0)} and db.coffee(c.id).status == "booked"
+    (cancelled,) = run.set_availability(db, "a", {(1, 0)}, set(), [c.id], FRI)
+    assert cancelled.status == "cancelled" == db.coffee(c.id).status
+    assert db.availability("a")[0] == {(1, 0)}
+
+
 def test_cancel_is_neutral_for_priority(db):
     for s in "abc":
         add(db, s)

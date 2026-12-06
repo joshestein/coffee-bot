@@ -7,7 +7,8 @@ import logging
 from datetime import date, timedelta
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
@@ -86,29 +87,29 @@ def create_app(db: DB, cfg: Config, client: WebClient) -> FastAPI:
         })
 
     @app.post("/a/{token}")
-    async def save(token: str, request: Request):
-        if not (user := user_for(token)):
+    async def save(request: Request, user: str | None = Depends(user_for)):
+        if not user:
             return JSONResponse({"error": "This link has expired. Type /coffee in Slack for a new one."}, 401,
                                 headers=HEADERS)
         try:
             pattern, away, confirmed = parse_availability(await request.json(), cfg)
-        except (BadInput, ValueError) as e:
-            msg = str(e) if isinstance(e, BadInput) else "Couldn't read that. Reload the page and try again."
-            return JSONResponse({"error": msg}, 400, headers=HEADERS)
+        except BadInput as e:
+            return JSONResponse({"error": str(e)}, 400, headers=HEADERS)
+        except ValueError:
+            return JSONResponse({"error": "Couldn't read that. Reload the page and try again."}, 400, headers=HEADERS)
+        return await run_in_threadpool(save_changes, user, pattern, away, confirmed)
 
-        now = cfg.now()
-        clashing = run.clashes(db, user, pattern, away, now)
-        if unconfirmed := [c for c in clashing if c.id not in confirmed]:
-            return JSONResponse({"clashes": coffee_summary(user, unconfirmed)}, 409, headers=HEADERS)
+    def save_changes(user: str, pattern: set[tuple[int, int]], away: set[date], confirmed: list[int]):
+        clashing = run.set_availability(db, user, pattern, away, confirmed, cfg.now())
+        if any(c.id not in confirmed for c in clashing):
+            return JSONResponse({"clashes": coffee_summary(user, clashing)}, 409, headers=HEADERS)
 
-        db.set_availability(user, pattern, away, now)
         for c in clashing:
-            if cancelled := run.cancel(db, c.id):
-                try:
-                    announce_cancel(client, cancelled, f"<@{user}> is no longer free then, so this coffee is "
-                                                       "cancelled. You'll both be matched again next week.")
-                except SlackApiError as e:
-                    log.warning("cancel notice for coffee %s failed: %s", c.id, e.response.get("error"))
+            try:
+                announce_cancel(client, c, f"<@{user}> is no longer free then, so this coffee is "
+                                           "cancelled. You'll both be matched again next week.")
+            except SlackApiError as e:
+                log.warning("cancel notice for coffee %s failed: %s", c.id, e.response.get("error"))
         try:
             publish_home(client, db, cfg, user)
         except SlackApiError as e:

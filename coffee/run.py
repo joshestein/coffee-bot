@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Collection
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import NamedTuple
 
@@ -200,6 +202,8 @@ def send(db: DB, cfg: Config, week: date, revision: int | None = None,
          include_held: bool = True) -> list[Coffee]:
     """Book the proposal and record who missed out, once. Returns the booked coffees.
 
+    A proposed coffee at a slot one of its pair is no longer free for (they changed their
+    availability after the preview) is dropped, and both people count as missed out.
     The scheduled send passes include_held=False so a held round is left alone.
     """
     w = week.isoformat()
@@ -212,6 +216,11 @@ def send(db: DB, cfg: Config, week: date, revision: int | None = None,
             raise RoundError(f"Some proposed slots for {week} have passed. "
                              "Run `/coffee admin reroll` for a fresh proposal.")
         missed = [s for s in rnd["shortfall"].split(",") if s]
+        stale = [p for p in proposed
+                 if any(p.start not in week_slots(week, *db.availability(pid, c)) for pid in (p.a, p.b))]
+        c.executemany("DELETE FROM coffees WHERE id = ?", [(p.id,) for p in stale])
+        proposed = [p for p in proposed if p not in stale]
+        missed += [pid for p in stale for pid in (p.a, p.b)]
         c.executemany("INSERT OR REPLACE INTO round_people (week, slack_id, outcome) VALUES (?, ?, ?)",
                       [(w, pid, o) for pid, o in outcomes(proposed, missed).items()])
         c.execute("UPDATE coffees SET status = 'booked' WHERE week = ? AND status = 'proposed'", (w,))
@@ -261,9 +270,20 @@ def reschedule_options(db: DB, coffee_id: int, now: datetime, limit: int | None 
     return options[:limit]
 
 
-def clashes(db: DB, user: str, pattern: set[tuple[int, int]], away: set[date], now: datetime) -> list[Coffee]:
-    """Upcoming booked coffees `user` would no longer be free for under new availability."""
-    return [c for c in db.upcoming_coffees(user, now) if c.start not in week_slots(c.week, pattern, away)]
+def set_availability(db: DB, user: str, pattern: set[tuple[int, int]], away: set[date],
+                     confirmed: Collection[int], now: datetime) -> list[Coffee]:
+    """Save new availability and cancel the booked coffees it clashes with, in one transaction.
+
+    Returns the clashing coffees. Saves and cancels nothing unless all are in `confirmed`.
+    """
+    with db.tx(immediate=True) as c:
+        clashing = [x for x in db.upcoming_coffees(user, now, c) if x.start not in week_slots(x.week, pattern, away)]
+        if any(x.id not in confirmed for x in clashing):
+            return clashing
+        db.set_availability(user, pattern, away, now, c)
+        for x in clashing:
+            db.update_coffee(x.id, c, status="cancelled")
+        return [replace(x, status="cancelled") for x in clashing]
 
 
 def coffees_to_remind(db: DB, now: datetime, minutes: int = 15) -> list[Coffee]:

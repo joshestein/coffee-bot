@@ -165,8 +165,9 @@ class DB:
                 "SELECT day FROM away WHERE slack_id = ?", (slack_id,))}
         return pattern, away
 
-    def set_availability(self, slack_id: str, pattern: set[tuple[int, int]], away: set[date], now: datetime) -> None:
-        with self.tx() as c:
+    def set_availability(self, slack_id: str, pattern: set[tuple[int, int]], away: set[date], now: datetime,
+                         c: sqlite3.Connection | None = None) -> None:
+        with self._use(c) as c:
             c.execute("DELETE FROM availability WHERE slack_id = ?", (slack_id,))
             c.execute("DELETE FROM away WHERE slack_id = ?", (slack_id,))
             c.executemany("INSERT INTO availability VALUES (?, ?, ?)", [(slack_id, d, s) for d, s in pattern])
@@ -218,8 +219,8 @@ class DB:
         with self._use(c) as c:
             return [_coffee(row) for row in c.execute(sql + " ORDER BY start, id", args)]
 
-    def upcoming_coffees(self, user: str, now: datetime) -> list[Coffee]:
-        with self.tx() as c:
+    def upcoming_coffees(self, user: str, now: datetime, c: sqlite3.Connection | None = None) -> list[Coffee]:
+        with self._use(c) as c:
             rows = c.execute(
                 """SELECT * FROM coffees WHERE status = 'booked' AND (a = ? OR b = ?)
                    AND start > ? ORDER BY start, id""",

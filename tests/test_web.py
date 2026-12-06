@@ -8,7 +8,7 @@ from coffee import run
 from coffee.schedule import TZ
 from coffee.tokens import make_token
 from coffee.web import create_app
-from tests.test_run import FRI, W1, add, config, db  # noqa: F401 (db fixture)
+from tests.test_run import W1, W2, add, config, db  # noqa: F401 (db fixture)
 from tests.test_slack import FakeClient, posts
 
 
@@ -66,6 +66,19 @@ def test_rejects_bad_input(db, web, body):
     assert web.post(url("a"), json=body).status_code == 400
 
 
+@pytest.mark.parametrize(("user", "status", "error"), [
+    ("a", 400, "Couldn't read that. Reload the page and try again."),
+    ("unknown", 401, "This link has expired. Type /coffee in Slack for a new one."),
+])
+def test_malformed_json(db, web, user, status, error):
+    add(db, "a")
+    resp = web.post(url(user), content="{", headers={"Content-Type": "application/json"})
+    assert resp.status_code == status
+    assert resp.json() == {"error": error}
+    assert resp.headers["cache-control"] == "no-store"
+    assert resp.headers["referrer-policy"] == "no-referrer"
+
+
 def test_clash_needs_confirmation_then_cancels(db, web, slack):
     add(db, "a", pattern={(0, 0)})
     add(db, "b", pattern={(0, 0)})
@@ -92,6 +105,32 @@ def test_away_day_clashes_too(db, web):
     run.send(db, config(), W1)
     resp = web.post(url("a"), json={"pattern": [[0, 0]], "away": [W1.isoformat()]})
     assert resp.status_code == 409
+
+
+def test_new_booking_between_confirmations_returns_all_clashes(db, web):
+    for user in ("a", "b"):
+        add(db, user, pattern={(0, 0)})
+    run.propose(db, config(), W1)
+    (first,) = run.send(db, config(), W1)
+    edit = {"pattern": [[1, 0]]}
+    resp = web.post(url("a"), json=edit)
+    assert resp.status_code == 409
+    confirmed = [c["id"] for c in resp.json()["clashes"]]
+    assert confirmed == [first.id]
+
+    run.propose(db, config(), W2)
+    (second,) = run.send(db, config(), W2)
+    resp = web.post(url("a"), json={**edit, "cancel": confirmed})
+    assert resp.status_code == 409
+    confirmed = [c["id"] for c in resp.json()["clashes"]]
+    assert confirmed == [first.id, second.id]
+    assert db.availability("a")[0] == {(0, 0)}
+    assert db.coffee(first.id).status == db.coffee(second.id).status == "booked"
+
+    resp = web.post(url("a"), json={**edit, "cancel": confirmed})
+    assert resp.json() == {"ok": True, "cancelled": 2}
+    assert db.availability("a")[0] == {(1, 0)}
+    assert db.coffee(first.id).status == db.coffee(second.id).status == "cancelled"
 
 
 def test_healthz(web):
