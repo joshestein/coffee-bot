@@ -30,7 +30,8 @@ def main() -> None:
 
     SocketModeHandler(app, cfg.slack_app_token).connect()  # Slack runs in background threads
     uvicorn.run(create_app(db, cfg, app.client), host="0.0.0.0", port=int(os.environ.get("PORT", "8001")),
-                proxy_headers=True, log_level="info")
+                proxy_headers=True, log_level="info",
+                access_log=False)  # paths carry login tokens: never log them
 
 
 if __name__ == "__main__":
