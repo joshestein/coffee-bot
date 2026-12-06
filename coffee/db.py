@@ -19,7 +19,6 @@ CREATE TABLE IF NOT EXISTS people (
     joined INTEGER NOT NULL DEFAULT 0,
     paused INTEGER NOT NULL DEFAULT 0,
     frequency TEXT NOT NULL DEFAULT 'weekly',
-    priority INTEGER NOT NULL DEFAULT 0, -- see CONTEXT.md
     settings_updated_at TEXT
 );
 CREATE TABLE IF NOT EXISTS availability (
