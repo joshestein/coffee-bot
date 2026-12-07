@@ -347,8 +347,10 @@ def register(app: App, db: DB, cfg: Config) -> None:
                 text="Coffee bot",
                 blocks=[
                     section(
-                        "☕ *Coffee bot is here!* Get paired with other fellows and RMs for 30-min coffees "
-                        "at the office. Pick how often and when you're free, and the bot books the slot."
+                        "☕ Coffee Bot is here! Get paired with other fellows and RMs for 30-minute coffees "
+                        "at the office. Click *Join coffee* to get started. You can set your availability "
+                        "and choose how often you’d like to meet. The bot will match you with someone "
+                        "and DM you both a time that works."
                     ),
                     {"type": "actions", "elements": [button("Join coffee", "join", style="primary")]},
                 ],
