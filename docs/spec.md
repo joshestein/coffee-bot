@@ -1,11 +1,11 @@
 # Coffee Bot
 
-Pairs PIBBSS Winter Fellowship fellows and RMs for 30-min coffees at the Cape
+Pairs people sharing the PIBBSS Winter Fellowship workspace for 30-min coffees at the Cape
 Town office. All times SAST.
 
 ## People
 
-- About 25 fellows and 6 RMs, loaded from a gitignored CSV
+- About 25 fellows, 6 RMs, and others who spend time in the office, loaded from a gitignored CSV
   (`name,email,role,rm_email`). Slack IDs are looked up by email.
 - People join from a **Join coffee** button in one channel announcement.
 - Admins (`ADMIN_SLACK_IDS`) see the Friday preview and all availability.

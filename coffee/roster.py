@@ -21,8 +21,8 @@ def lookup(client: WebClient, email: str) -> dict | None:
 
 
 def add_person(client: WebClient, db: DB, email: str, role: str, rm_email: str | None, name: str = "") -> str:
-    if role not in ("fellow", "rm"):
-        return f"Role must be fellow or rm, not {role!r}."
+    if role not in ("fellow", "rm", "other"):
+        return f"Unknown role {role!r}. Use fellow, rm, or other."
     user = lookup(client, email)
     if not user:
         return f"No Slack user with email {email}."

@@ -12,18 +12,21 @@ from typing import Iterator
 
 from coffee.schedule import TZ
 
-SCHEMA = """
+PEOPLE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS people (
     slack_id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE,
-    role TEXT NOT NULL CHECK (role IN ('fellow', 'rm')),
+    role TEXT NOT NULL CHECK (role IN ('fellow', 'rm', 'other')),
     rm_id TEXT,                          -- the fellow's RM (slack_id)
     joined INTEGER NOT NULL DEFAULT 0,
     paused INTEGER NOT NULL DEFAULT 0,
     frequency TEXT NOT NULL DEFAULT 'weekly',
     settings_updated_at TEXT
 );
+"""
+
+SCHEMA = PEOPLE_SCHEMA + """
 CREATE TABLE IF NOT EXISTS availability (
     slack_id TEXT NOT NULL,
     weekday INTEGER NOT NULL,
@@ -108,6 +111,15 @@ class DB:
         with self.tx() as c:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(SCHEMA)
+            c.execute("BEGIN IMMEDIATE")
+            people_sql = c.execute("SELECT sql FROM sqlite_master WHERE name = 'people'").fetchone()[0]
+            if "role IN ('fellow', 'rm')" in people_sql:
+                # SQLite requires rebuilding the table to widen its role constraint.
+                c.execute("ALTER TABLE people RENAME TO people_old")
+                c.execute(PEOPLE_SCHEMA)
+                columns = "slack_id, name, email, role, rm_id, joined, paused, frequency, settings_updated_at"
+                c.execute(f"INSERT INTO people ({columns}) SELECT {columns} FROM people_old")
+                c.execute("DROP TABLE people_old")
             # Older installations could hold a preview to prevent automatic sending.
             c.execute("UPDATE rounds SET status = 'proposed' WHERE status = 'held'")
 

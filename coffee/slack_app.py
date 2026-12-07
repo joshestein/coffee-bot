@@ -276,7 +276,7 @@ HELP = (
     "`/coffee`: get your availability link\n"
     "`/coffee pause` / `/coffee resume`\n"
     "Admins: `/coffee admin preview|send|reroll [YYYY-MM-DD]`, "
-    "`/coffee admin skip YYYY-MM-DD`, `/coffee admin add <email> fellow|rm [rm_email]`, "
+    "`/coffee admin skip YYYY-MM-DD`, `/coffee admin add <email> fellow|rm|other [rm_email]`, "
     "`/coffee admin announce`"
 )
 
@@ -347,7 +347,7 @@ def register(app: App, db: DB, cfg: Config) -> None:
                 text="Coffee bot",
                 blocks=[
                     section(
-                        "☕ Coffee Bot is here! Get paired with other fellows and RMs for 30-minute coffees "
+                        "☕ Coffee Bot is here! Get paired with other participants for 30-minute coffees "
                         "at the office. Click *Join coffee* to get started. You can set your availability "
                         "and choose how often you’d like to meet. The bot will match you with someone "
                         "and DM you both a time that works."

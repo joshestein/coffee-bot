@@ -1,6 +1,6 @@
 # Coffee Bot
 
-Slack bot that pairs PIBBSS fellows and RMs for 30-min coffees. See
+Slack bot for 30-minute coffees. See
 [docs/spec.md](docs/spec.md) and [CONTEXT.md](CONTEXT.md).
 
 ## Run locally
@@ -9,7 +9,8 @@ Slack bot that pairs PIBBSS fellows and RMs for 30-min coffees. See
    it, and create an app-level token with `connections:write`.
 2. `cp .env.example .env` and fill it in.
 3. Load the roster (`name,email,role,rm_email`):
-   `uv run --env-file .env python -m coffee.roster roster.csv`
+   `uv run --env-file .env python -m coffee.roster roster.csv`.
+   For other office participants, set `role` to `other` and leave `rm_email` blank.
 4. `uv run --env-file .env python main.py`. This starts the Slack bot and the
    availability page on port 8001 (`PORT` to change it), at the `BASE_URL` links point to.
 

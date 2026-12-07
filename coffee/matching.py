@@ -34,7 +34,7 @@ def pair_key(a: str, b: str) -> Pair:
 @dataclass(frozen=True)
 class Person:
     id: str
-    role: str  # "fellow" | "rm"
+    role: str
     due: int  # coffees wanted this week: 0, 1 or 2
     free: frozenset[datetime]  # slot starts this week, away dates removed
     priority: int = 0  # weeks due-but-unmatched
