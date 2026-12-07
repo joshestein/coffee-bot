@@ -9,7 +9,7 @@ from datetime import date, datetime
 from coffee.schedule import TZ
 
 
-DEFAULT_DB_PATH = "/data/coffee.db"
+DEFAULT_DB_PATH = "/var/lib/coffee-bot/coffee.db"
 
 # Pairing weeks (Mondays). Admins can skip more weeks at runtime (`/coffee admin skip`).
 FIRST_WEEK = date(2026, 12, 14)

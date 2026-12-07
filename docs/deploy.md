@@ -1,53 +1,110 @@
 # Deploy Coffee Bot
 
-Push to `main` to deploy. Once the tests and Docker build pass, GitHub Actions
-updates the VPS checkout over SSH and runs `scripts/deploy.sh`. The script
-backs up SQLite, rebuilds the container, and waits for its health check.
+Pushes to `main` run tests, then deploy over SSH. The [deploy script](../scripts/deploy.sh)
+syncs the locked dependencies, restarts [coffee-bot.service](../deploy/coffee-bot.service),
+and checks `/healthz`. Caddy proxies to `127.0.0.1:8001`.
 
-Check the public endpoint with `curl -fsS https://coffee.princint.ai/healthz`.
-Run `/coffee` in Slack to verify the workspace connection.
+## One-time VPS setup
 
-## First-time setup
+Pause automatic deploys before merging the systemd change. The deploy user needs
+Git, curl (7.71+), uv on its SSH PATH, and Python at `/usr/bin/python3.12`.
 
-1. Create a Slack app from the [manifest](../slack-manifest.yaml) and install it
-   in the workspace. Copy the bot token from **OAuth & Permissions**. Under
-   **Basic Information**, create an app-level token with `connections:write`.
-   Under **Basic Information → Display Information**, upload the [coffee cup icon](../assets/coffee-bot.png)
-   and save. The artwork is OpenMoji’s [Hot Beverage](https://openmoji.org/library/emoji-2615/),
-   used under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
-2. On the VPS, clone the repository and copy `.env.example` to `.env`. Set
-   `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `BASE_URL=https://coffee.princint.ai`,
-   and the comma-separated member IDs in `ADMIN_SLACK_IDS`. Generate
-   `SECRET_KEY` with `openssl rand -hex 32`.
-3. Point the DNS A record for `coffee.princint.ai` at the VPS. Add this site
-   block to the host’s `/etc/caddy/Caddyfile` and run `sudo systemctl reload caddy`.
-   Access logs are discarded because availability URLs contain login tokens.
+1. Create the service account:
 
-   ```caddyfile
-   coffee.princint.ai {
-       reverse_proxy 127.0.0.1:8001
-       log {
-           output discard
-       }
-   }
+   ```sh
+   sudo useradd --system --user-group --home-dir /var/lib/coffee-bot --no-create-home --shell /usr/sbin/nologin coffee-bot
    ```
 
-4. From the VPS checkout, start the app and import the roster:
+2. From the existing VPS checkout, preserve the production secrets:
+
+   ```sh
+   sudo install -m 0600 .env /etc/coffee-bot.env
+   sudoedit /etc/coffee-bot.env
+   ```
+
+   Remove `DB_PATH` and `PORT` from the copy to use the production defaults
+   (`/var/lib/coffee-bot/coffee.db` and `8001`). For a fresh install, fill in
+   [.env.example](../.env.example) following the [Slack setup](../README.md#run-locally).
+
+3. **Existing Docker deployment only.** Before updating the checkout, run this
+   block in Bash. The first command requires a new destination. The copy includes
+   the database, SQLite sidecar files, and backup history.
+
+   ```bash
+   (
+     set -eu
+     sudo mkdir -m 0700 /var/lib/coffee-bot
+     container=$(docker compose ps -q app)
+     test -n "$container"
+     docker compose exec -T app python -m coffee.backup predeploy
+     docker compose stop app
+     sudo docker cp "$container:/data/." /var/lib/coffee-bot/
+     sudo chown -R coffee-bot:coffee-bot /var/lib/coffee-bot
+     sudo chmod 0700 /var/lib/coffee-bot
+   )
+   ```
+
+   Keep the stopped container and volume for rollback. Record the container ID
+   with `docker compose ps --all -q app` before switching revisions.
+
+4. Put the updated checkout at `/opt/coffee-bot`, owned by the deploy user and
+   readable by `coffee-bot`. If it already lives there, update it in place.
+   Install the unit (repeat both commands when the unit changes):
+
+   ```sh
+   cd /opt/coffee-bot
+   sudo install -m 0644 deploy/coffee-bot.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   ```
+
+   With `sudo visudo -f /etc/sudoers.d/coffee-bot-deploy`, grant the SSH deploy
+   login this rule, replacing `DEPLOY_USER`:
+
+   ```sudoers
+   DEPLOY_USER ALL=(root) NOPASSWD: /usr/bin/systemctl restart coffee-bot.service
+   ```
+
+5. Start the bot, check the public route, and enable it at boot:
 
    ```sh
    ./scripts/deploy.sh
-   docker compose cp roster.csv app:/tmp/roster.csv
-   docker compose exec app python -m coffee.roster /tmp/roster.csv
+   curl -fsS https://coffee.princint.ai/healthz
+   sudo systemctl enable coffee-bot.service
    ```
 
-5. In the GitHub `production` environment, set the secrets `VPS_SSH_KEY` (deploy
-   key) and `VPS_KNOWN_HOSTS` (verified SSH host key entry). Set the variables
-   `VPS_HOST`, `VPS_USER`, and `VPS_PATH` (absolute path to the checkout).
+   Run `/coffee` in Slack to verify Socket Mode. Set `VPS_PATH=/opt/coffee-bot`
+   in the GitHub `production` environment and resume deploys. Keep the existing
+   `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, and `VPS_KNOWN_HOSTS`.
 
-## Backups
+**Cutover rollback.** Stop the new service with `sudo systemctl disable --now coffee-bot`,
+then run `docker start <saved-container-id>`. If the bot accepted changes after
+cutover, copy a current SQLite backup back to the old volume before restarting
+the container. Keep Docker while Breakout Scheduler uses it.
 
-The `coffee-data` volume contains `/data/coffee.db` and `/data/backups/`.
-The bot retains the latest 14 daily backups (03:17 SAST) and 14 pre-deploy
-backups. To restore, stop the app, restore the selected backup as
-`/data/coffee.db` with any old SQLite `-wal` and `-shm` files moved aside,
-then start the app.
+## Operations
+
+- **Logs.** `sudo journalctl -u coffee-bot -n 100`.
+- **Backups.** The service backs up SQLite before each start and daily at 03:17
+  SAST. It retains 14 copies per label in `/var/lib/coffee-bot/backups/`.
+  To restore, stop the service, move `coffee.db` and any `-wal` and `-shm`
+  sidecars aside, install the backup as `coffee.db` owned by `coffee-bot:coffee-bot`
+  with mode 0600, then start the service.
+- **Roster import.** Give the service user read access to the CSV, then run:
+
+  ```sh
+  sudo systemd-run --wait --pipe --collect --uid=coffee-bot \
+    --working-directory=/opt/coffee-bot -p EnvironmentFile=/etc/coffee-bot.env \
+    /opt/coffee-bot/.venv/bin/python -m coffee.roster /path/to/roster.csv
+  ```
+
+For a fresh VPS, point the DNS A record at the host, add this Caddy block, and
+reload Caddy. Availability links contain login tokens, so discard access logs.
+
+```caddyfile
+coffee.princint.ai {
+    reverse_proxy 127.0.0.1:8001
+    log {
+        output discard
+    }
+}
+```

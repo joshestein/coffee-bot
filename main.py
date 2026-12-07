@@ -33,7 +33,7 @@ def main() -> None:
     SocketModeHandler(app, cfg.slack_app_token).connect()  # Slack runs in background threads
     uvicorn.run(
         create_app(db, cfg, app.client),
-        host="0.0.0.0",
+        host="127.0.0.1",
         port=int(os.environ.get("PORT", "8001")),
         proxy_headers=True,
         log_level="info",

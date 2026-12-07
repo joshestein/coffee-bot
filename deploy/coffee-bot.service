@@ -1,0 +1,21 @@
+[Unit]
+Description=Coffee Bot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=coffee-bot
+Group=coffee-bot
+WorkingDirectory=/opt/coffee-bot
+EnvironmentFile=/etc/coffee-bot.env
+Environment=PYTHONUNBUFFERED=1
+StateDirectory=coffee-bot
+StateDirectoryMode=0700
+UMask=0077
+ExecStartPre=/opt/coffee-bot/.venv/bin/python -m coffee.backup predeploy
+ExecStart=/opt/coffee-bot/.venv/bin/python main.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

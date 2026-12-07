@@ -70,8 +70,8 @@ repeats.
 
 ## Deploy
 
-One Docker container runs Slack Bolt in Socket Mode, FastAPI, and APScheduler.
-SQLite lives in a persistent volume. See the [deployment guide](deploy.md).
+One systemd service runs Slack Bolt in Socket Mode, FastAPI, and APScheduler.
+SQLite lives in /var/lib/coffee-bot. See the [deployment guide](deploy.md).
 
 ## Launch
 
