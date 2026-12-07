@@ -88,6 +88,22 @@ def test_history_avoids_repeats(db):
     assert pairs(db.coffees(W2, "proposed")).isdisjoint(first)
 
 
+@pytest.mark.parametrize("other_people", ["", "cd"])
+def test_cancel_excludes_only_that_pair_for_the_next_pairing_week(db, other_people):
+    for user in "ab":
+        add(db, user)
+    run.propose(db, config(), W2)
+    coffee, = run.send(db, config(), W2)
+    db.update_coffee(coffee.id, ts="1", channel="G1")
+    run.cancel(db, coffee.id)
+    for user in other_people:
+        add(db, user)
+    proposal = run.propose(db, config(), W3)  # first pairing week after the break
+    assert frozenset("ab") not in pairs(proposal.coffees)
+    assert len(proposal.coffees) == len(other_people)
+    assert frozenset("ab") not in run.build_week(db, WEEKS[3], WEEKS, FRI).forbidden
+
+
 def test_reroll_avoids_last_proposal(db):
     for s in "abcd":
         add(db, s)

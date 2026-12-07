@@ -54,7 +54,7 @@ class Match:
 @dataclass
 class WeekInput:
     people: list[Person]
-    # Pairs that must never meet (RM <-> their own fellows).
+    # Pairs excluded from this pairing week.
     forbidden: set[Pair] = field(default_factory=set)
     # Pair -> weeks since they last had a coffee (absent = never met).
     met_weeks_ago: dict[Pair, int] = field(default_factory=dict)

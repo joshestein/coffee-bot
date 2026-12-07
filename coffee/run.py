@@ -85,7 +85,12 @@ def build_week(db: DB, week: date, all_weeks: list[date], now: datetime, reroll_
         met[key] = 0  # last proposal's pairs count as repeats from 0 weeks ago
 
     priority = priorities(db, week)
-    people, forbidden = [], set()
+    previous_week = max((w for w in all_weeks if w < week), default=None)
+    forbidden = set()
+    if previous_week is not None:
+        # Delivery failures also cancel coffees, but only announced matches can be declined.
+        forbidden.update(pair_key(c.a, c.b) for c in db.coffees(previous_week, "cancelled") if c.ts)
+    people = []
     for p in db.people():
         if p["rm_id"]:
             forbidden.add(pair_key(p["slack_id"], p["rm_id"]))

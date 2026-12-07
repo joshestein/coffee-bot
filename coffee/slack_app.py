@@ -456,7 +456,7 @@ def register(app: App, db: DB, cfg: Config) -> None:
         announce_cancel(
             client,
             coffee,
-            f"<@{body['user']['id']}> can't make it this week. No worries, you'll both be matched again next week.",
+            f"<@{body['user']['id']}> cancelled this coffee. You’ll each be eligible for a different partner next pairing week.",
         )
 
     def admin_button(action_id: str):
