@@ -73,7 +73,9 @@ Git, curl (7.71+), uv on its SSH PATH, and Python at `/usr/bin/python3.12`.
    ```
 
    Run `/coffee` in Slack to verify Socket Mode. Set `VPS_PATH=/opt/coffee-bot`
-   in the GitHub `production` environment and resume deploys. Keep the existing
+   in the GitHub `production` environment. The checkout path in the SSH key's
+   forced command (`/usr/local/bin/coffee-deploy-gate`) must match `VPS_PATH`
+   before you resume deploys. Keep the existing
    `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, and `VPS_KNOWN_HOSTS`.
 
 **Cutover rollback.** Stop the new service with `sudo systemctl disable --now coffee-bot`,
