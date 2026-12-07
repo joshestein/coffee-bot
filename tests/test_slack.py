@@ -1,6 +1,9 @@
 from dataclasses import replace
 from datetime import datetime, timedelta
 
+from html import unescape
+from urllib.parse import parse_qs, urlsplit
+
 import pytest
 from slack_sdk.errors import SlackApiError
 
@@ -10,7 +13,7 @@ from coffee.db import Coffee
 from coffee.matching import MatchingFailed
 from coffee.run import Proposal
 from coffee.schedule import TZ
-from coffee.slack_app import deliver, home_view, match_blocks, notify, preview_blocks, tick
+from coffee.slack_app import announce_cancel, deliver, home_view, match_blocks, notify, preview_blocks, tick
 from coffee.tokens import read_token
 from tests.test_run import FRI, W1, W2, add, config
 
@@ -28,6 +31,8 @@ class FakeClient:
                 raise self.error
             raise SlackApiError("boom", {"ok": False, "error": self.error})
         self.calls.append((name, kw))
+        if name == "auth_test":
+            return {"team_id": "T123"}
         return {"channel": {"id": "G" + kw.get("users", "").replace(",", "")}, "ts": str(len(self.calls))}
 
     def __getattr__(self, name):
@@ -64,11 +69,30 @@ def test_home_view_states(db):
     assert read_token("secret", url.rsplit("/", 1)[1]) == "a"
 
 
-def test_match_and_preview_blocks():
+def test_match_and_preview_blocks(db):
+    add(db, "A")
+    add(db, "B")
+    db.upsert_person("A", "Aïsha & Co", "A@x.org", "fellow", None)
     coffee = Coffee(1, W1, "A", "B", datetime(2026, 12, 10, 10, 30, tzinfo=TZ), "booked")
-    text = match_blocks(coffee)[0]["text"]["text"]
+    text = match_blocks(coffee, db, "G123", "T123")[0]["text"]["text"]
     assert "Thu 10 Dec, 10:30–11:00" in text
-    assert "Cancelled" in match_blocks(replace(coffee, status="cancelled"))[0]["text"]["text"]
+    link = text.splitlines()[1]
+    assert link.endswith("|Add to my Google Calendar>")
+    url = urlsplit(unescape(link[1:].split("|")[0]))
+    assert url.netloc == "calendar.google.com"
+    assert parse_qs(url.query) == {
+        "action": ["TEMPLATE"],
+        "text": ["Coffee: Aïsha & Co & B"],
+        "dates": ["20261210T083000Z/20261210T090000Z"],
+        "stz": [TZ.key],
+        "etz": [TZ.key],
+        "details": ["https://slack.com/app_redirect?team=T123&channel=G123"],
+    }
+    client = FakeClient()
+    announce_cancel(client, replace(coffee, status="cancelled", channel="G123", ts="1"), "Cancelled.")
+    updated = client.calls[0][1]["blocks"][0]["text"]["text"]
+    assert "Cancelled" in updated and "calendar.google.com" not in updated
+    assert "remove it" in posts(client)[0]["text"]
     blocks = preview_blocks(W1, Proposal(3, [coffee], ["A", "C"]))
     assert "*No match:* <@C>" in blocks[0]["text"]["text"]
     assert "*Fewer than due:* <@A>" in blocks[0]["text"]["text"]

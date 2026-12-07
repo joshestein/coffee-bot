@@ -56,6 +56,15 @@ repeats.
   with **Reschedule** (next 3 slots both are free), **Can't do this week**
   (cancels, nobody loses their turn) and **Update availability** buttons. A
   reminder goes in the same chat 15 min before.
+  Directly below the booked time, a text link labeled **Add to my Google Calendar**
+  opens a prefilled 30-minute event for that slot with no guests.
+  The title includes both participants’ names, e.g. **Coffee: Aisha & Ben**.
+  The event description links back to the pair’s coffee DM. Leave the location blank.
+  Each participant can save their own copy independently.
+  When a coffee moves, the link in the match DM uses the new time. The
+  reschedule message reminds anyone who saved a copy to move it. When a
+  coffee is cancelled, the bot removes the link and the cancellation message
+  reminds participants to delete any saved copy.
 - **Individual DMs:** only for login links, "no match this week" and the admin
   preview.
 - **Nudges, only when needed:**

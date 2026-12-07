@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import date, datetime
+from datetime import UTC, date, datetime
+from functools import lru_cache
+from html import escape
 from http.client import IncompleteRead
+from urllib.parse import urlencode
 
 from slack_bolt import App
 from slack_sdk import WebClient
@@ -16,7 +19,7 @@ from coffee.config import Config
 from coffee.db import DB, Coffee
 from coffee.roster import add_person
 from coffee.run import Proposal, RoundError
-from coffee.schedule import FREQUENCIES, monday_of, preview_at, week_for_run
+from coffee.schedule import FREQUENCIES, TZ, monday_of, preview_at, week_for_run
 from coffee.tokens import availability_url
 
 log = logging.getLogger(__name__)
@@ -59,12 +62,34 @@ def section(text: str) -> dict:
     return {"type": "section", "text": {"type": "mrkdwn", "text": text}}
 
 
-def match_blocks(coffee: Coffee) -> list[dict]:
-    start = coffee.start
-    if coffee.status == "cancelled":
-        return [section(f"~☕ <@{coffee.a}> × <@{coffee.b}>: *{fmt_slot(start)}*~\nCancelled for this week.")]
+@lru_cache(maxsize=1)
+def workspace_id(client: WebClient) -> str:
+    return client.auth_test()["team_id"]
+
+
+def calendar_url(coffee: Coffee, db: DB, channel: str, team: str) -> str:
+    names = [db.person(user)["name"] for user in (coffee.a, coffee.b)]
+    start = coffee.start.astimezone(UTC)
+    end = run.coffee_end(start)
+    conversation = urlencode({"team": team, "channel": channel})
+    query = urlencode({
+        "action": "TEMPLATE",
+        "text": f"Coffee: {names[0]} & {names[1]}",
+        "dates": f"{start:%Y%m%dT%H%M%SZ}/{end:%Y%m%dT%H%M%SZ}",
+        "stz": TZ.key,
+        "etz": TZ.key,
+        "details": f"https://slack.com/app_redirect?{conversation}",
+    })
+    return f"https://calendar.google.com/calendar/r/eventedit?{query}"
+
+
+def match_blocks(coffee: Coffee, db: DB, channel: str, team: str) -> list[dict]:
+    calendar = escape(calendar_url(coffee, db, channel, team), quote=False)
     return [
-        section(f"☕ <@{coffee.a}> × <@{coffee.b}>: *{fmt_slot(start)}*\n{MEET_HINT}"),
+        section(
+            f"☕ <@{coffee.a}> × <@{coffee.b}>: *{fmt_slot(coffee.start)}*\n"
+            f"<{calendar}|Add to my Google Calendar>\n{MEET_HINT}"
+        ),
         {
             "type": "actions",
             "elements": [
@@ -148,8 +173,9 @@ def announce_cancel(client: WebClient, coffee: Coffee, text: str) -> None:
     """Strike through a cancelled coffee's match message and say why, in the pair's group DM."""
     if not coffee.ts:
         return  # never announced, so nothing to take back
-    client.chat_update(channel=coffee.channel, ts=coffee.ts, text="Coffee cancelled", blocks=match_blocks(coffee))
-    client.chat_postMessage(channel=coffee.channel, text=text)
+    cancelled = section(f"~☕ <@{coffee.a}> × <@{coffee.b}>: *{fmt_slot(coffee.start)}*~\nCancelled for this week.")
+    client.chat_update(channel=coffee.channel, ts=coffee.ts, text="Coffee cancelled", blocks=[cancelled])
+    client.chat_postMessage(channel=coffee.channel, text=f"{text} If you saved it to your calendar, remove it.")
 
 
 def post_preview(client: WebClient, db: DB, cfg: Config, week: date, reroll: bool = False) -> None:
@@ -185,7 +211,8 @@ def notify(client: WebClient, db: DB, cfg: Config, week: date) -> None:
             continue
         try:
             channel = client.conversations_open(users=f"{c.a},{c.b}")["channel"]["id"]
-            msg = client.chat_postMessage(channel=channel, text="You've got a coffee ☕", blocks=match_blocks(c))
+            blocks = match_blocks(c, db, channel, workspace_id(client))
+            msg = client.chat_postMessage(channel=channel, text="You've got a coffee ☕", blocks=blocks, unfurl_links=False)
         except (SlackApiError, OSError, IncompleteRead) as e:
             log.warning("match message for coffee %s failed: %s", c.id, e)
             if isinstance(e, SlackApiError) and e.response.get("error") in UNREACHABLE_PARTICIPANT:
@@ -410,10 +437,14 @@ def register(app: App, db: DB, cfg: Config) -> None:
         coffee_id, iso = body["actions"][0]["value"].split("|")
         if not (coffee := run.reschedule(db, int(coffee_id), datetime.fromisoformat(iso), cfg.now())):
             return respond(replace_original=True, text="That slot's no longer available.")
-        client.chat_update(channel=coffee.channel, ts=coffee.ts, text="Coffee rescheduled", blocks=match_blocks(coffee))
+        blocks = match_blocks(coffee, db, coffee.channel, body["team"]["id"])
+        client.chat_update(channel=coffee.channel, ts=coffee.ts, text="Coffee rescheduled", blocks=blocks)
         client.chat_postMessage(
             channel=coffee.channel,
-            text=(f"🔁 <@{body['user']['id']}> moved this coffee to *{fmt_slot(coffee.start)}*."),
+            text=(
+                f"🔁 <@{body['user']['id']}> moved this coffee to *{fmt_slot(coffee.start)}*. "
+                "If you saved it to your calendar, move it to this time."
+            ),
         )
         respond(delete_original=True)
 
