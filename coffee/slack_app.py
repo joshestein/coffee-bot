@@ -342,19 +342,24 @@ def register(app: App, db: DB, cfg: Config) -> None:
         if sub == "add" and len(args) >= 3:
             return add_person(client, db, args[1], args[2], args[3] if len(args) > 3 else None)
         if sub == "announce":
-            client.chat_postMessage(
-                channel=channel,
-                text="Coffee bot",
-                blocks=[
-                    section(
-                        "☕ Coffee Bot is here! Get paired with other participants for 30-minute coffees "
-                        "at the office. Click *Join coffee* to get started. You can set your availability "
-                        "and choose how often you’d like to meet. The bot will match you with someone "
-                        "and DM you both a time that works."
-                    ),
-                    {"type": "actions", "elements": [button("Join coffee", "join", style="primary")]},
-                ],
-            )
+            try:
+                client.chat_postMessage(
+                    channel=channel,
+                    text="Coffee bot",
+                    blocks=[
+                        section(
+                            "☕ Coffee Bot is here! Get paired with other participants for 30-minute coffees "
+                            "at the office. Click *Join coffee* to get started. You can set your availability "
+                            "and choose how often you’d like to meet. The bot will match you with someone "
+                            "and DM you both a time that works."
+                        ),
+                        {"type": "actions", "elements": [button("Join coffee", "join", style="primary")]},
+                    ],
+                )
+            except SlackApiError as e:
+                if e.response["error"] in ("not_in_channel", "channel_not_found"):
+                    return "I'm not in this channel. Run `/invite @Coffee Bot`, then try again."
+                raise
             return "Announced."
         return HELP
 
