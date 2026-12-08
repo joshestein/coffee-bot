@@ -358,7 +358,7 @@ def register(app: App, db: DB, cfg: Config) -> None:
                 )
             except SlackApiError as e:
                 if e.response["error"] in ("not_in_channel", "channel_not_found"):
-                    return "I'm not in this channel. Run `/invite @Coffee Bot`, then try again."
+                    return "I'm not in this channel. Run `/invite @coffee`, then try again."
                 raise
             return "Announced."
         return HELP
